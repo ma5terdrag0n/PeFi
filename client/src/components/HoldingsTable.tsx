@@ -1,17 +1,18 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
 import type { AggregatedHolding } from '../types';
-import { brokerLabel, formatINR, formatPct, formatSignedINR } from '../utils/format';
+import { brokerLabel, formatINR, formatPct, formatSignedINR, MASKED_AMOUNT } from '../utils/format';
 
 interface HoldingsTableProps {
   holdings: AggregatedHolding[];
+  hideAmounts?: boolean;
 }
 
 type AssetFilter = 'ALL' | 'STOCK' | 'MUTUAL_FUND';
 type SortColumn = 'invested' | 'current' | 'returns';
 type SortDirection = 'asc' | 'desc';
 
-export function HoldingsTable({ holdings }: HoldingsTableProps) {
+export function HoldingsTable({ holdings, hideAmounts = false }: HoldingsTableProps) {
   const [filter, setFilter] = useState<AssetFilter>('ALL');
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortColumn>('current');
@@ -183,10 +184,10 @@ export function HoldingsTable({ holdings }: HoldingsTableProps) {
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-slate-700 dark:text-slate-200">
-                      {formatINR(item.invested)}
+                      {hideAmounts ? MASKED_AMOUNT : formatINR(item.invested)}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-medium text-slate-900 dark:text-white">
-                      {formatINR(item.current)}
+                      {hideAmounts ? MASKED_AMOUNT : formatINR(item.current)}
                     </td>
                     <td
                       className={[
@@ -196,8 +197,14 @@ export function HoldingsTable({ holdings }: HoldingsTableProps) {
                           : 'text-rose-600 dark:text-rose-400',
                       ].join(' ')}
                     >
-                      <div className="font-medium">{formatSignedINR(item.returns)}</div>
-                      <div className="text-xs opacity-85">{formatPct(item.returnsPct)}</div>
+                      {hideAmounts ? (
+                        <div className="font-medium">{formatPct(item.returnsPct)}</div>
+                      ) : (
+                        <>
+                          <div className="font-medium">{formatSignedINR(item.returns)}</div>
+                          <div className="text-xs opacity-85">{formatPct(item.returnsPct)}</div>
+                        </>
+                      )}
                     </td>
                   </tr>
                 );

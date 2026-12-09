@@ -74,8 +74,8 @@ export function PortfolioChatPane({ hasPortfolioData, selectedTags }: PortfolioC
   }
 
   return (
-    <aside className="flex h-full min-h-[540px] flex-col rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none">
-      <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3.5 dark:border-slate-800/80">
+    <aside className="flex h-[540px] flex-col rounded-2xl border border-slate-200 bg-white shadow-xs xl:h-full xl:min-h-0 dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none">
+      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5 dark:border-slate-800/80">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-500/10 text-indigo-600 ring-1 ring-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-400 dark:ring-indigo-500/30">
             <Bot className="h-4 w-4" />
@@ -101,7 +101,7 @@ export function PortfolioChatPane({ hasPortfolioData, selectedTags }: PortfolioC
       </div>
 
       {status && !status.configured && (
-        <div className="m-4 rounded-xl border border-amber-500/30 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+        <div className="m-4 shrink-0 rounded-xl border border-amber-500/30 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
           <p className="font-medium">Gemini API token required</p>
           <p className="mt-1 text-amber-800 dark:text-amber-200/80">
             Add your Gemini API token and model in{' '}
@@ -113,7 +113,7 @@ export function PortfolioChatPane({ hasPortfolioData, selectedTags }: PortfolioC
         </div>
       )}
 
-      <div className="pefi-scroll flex-1 space-y-3 overflow-y-auto p-4">
+      <div className="pefi-scroll min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
         {messages.length === 0 ? (
           <div className="space-y-3">
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-300">
@@ -180,7 +180,7 @@ export function PortfolioChatPane({ hasPortfolioData, selectedTags }: PortfolioC
           e.preventDefault();
           void sendMessage(input);
         }}
-        className="border-t border-slate-200 p-3 dark:border-slate-800/80"
+        className="shrink-0 border-t border-slate-200 p-3 dark:border-slate-800/80"
       >
         <div className="flex items-end gap-2">
           <textarea

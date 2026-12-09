@@ -556,10 +556,6 @@ export function SettingsPage() {
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                 Backend AI Provider &amp; Model
               </h3>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Starting with Google Gemini. Every inference call runs strictly through your Node
-                backend.
-              </p>
             </div>
             {settings?.llm.configured ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700 ring-1 ring-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">

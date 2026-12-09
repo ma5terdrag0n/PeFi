@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Check,
+  Eye,
+  EyeOff,
   Link2,
   RefreshCw,
   Sparkles,
@@ -12,6 +14,7 @@ import {
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { HoldingsTable } from '../components/HoldingsTable';
+import { PortfolioCharts } from '../components/PortfolioCharts';
 import { PortfolioChatPane } from '../components/PortfolioChatPane';
 import type {
   AggregatedHolding,
@@ -25,7 +28,19 @@ import {
   formatPct,
   formatSignedINR,
   formatTimestamp,
+  MASKED_AMOUNT,
 } from '../utils/format';
+
+const HIDE_AMOUNTS_STORAGE_KEY = 'pefi-hide-amounts';
+
+function getInitialHideAmounts(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
 
 function aggregateFilteredView(
   snapshot: PortfolioSnapshot | null,
@@ -124,6 +139,15 @@ export function PortfolioPage() {
   const [syncing, setSyncing] = useState(false);
   const [enablingDemo, setEnablingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [hideAmounts, setHideAmounts] = useState<boolean>(getInitialHideAmounts);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(HIDE_AMOUNTS_STORAGE_KEY, String(hideAmounts));
+    } catch {
+      // Ignore storage failures
+    }
+  }, [hideAmounts]);
 
   const syncAvailableTags = useCallback((nextSnapshot: PortfolioSnapshot, resetAll = false) => {
     const tags = nextSnapshot.availableTags ?? [];
@@ -212,8 +236,8 @@ export function PortfolioPage() {
     [];
 
   return (
-    <div className="flex h-full flex-col gap-5 p-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
+    <div className="flex min-h-full flex-col gap-5 p-6 xl:h-full xl:overflow-hidden">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
             Portfolio
@@ -243,6 +267,17 @@ export function PortfolioPage() {
           <div className="flex items-center gap-2.5">
             <button
               type="button"
+              onClick={() => setHideAmounts((prev) => !prev)}
+              aria-label={hideAmounts ? 'Show amounts and returns' : 'Hide amounts and returns'}
+              aria-pressed={hideAmounts}
+              title={hideAmounts ? 'Show amounts and returns' : 'Hide amounts and returns'}
+              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-700 shadow-xs transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:shadow-none dark:hover:border-slate-600 dark:hover:bg-slate-800"
+            >
+              {hideAmounts ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleSync()}
               disabled={syncing}
               className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-xs transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:shadow-none dark:hover:border-slate-600 dark:hover:bg-slate-800"
@@ -255,13 +290,13 @@ export function PortfolioPage() {
       </header>
 
       {error && (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-200">
+        <div className="shrink-0 rounded-xl border border-rose-500/30 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:bg-rose-500/10 dark:text-rose-200">
           {error}
         </div>
       )}
 
       {brokerErrors.length > 0 && (
-        <div className="space-y-2">
+        <div className="shrink-0 space-y-2">
           {brokerErrors.map((b) => (
             <div
               key={b.accountId}
@@ -287,9 +322,10 @@ export function PortfolioPage() {
         </div>
       )}
 
-      <div className="grid flex-1 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_390px]">
+      <div className="grid flex-1 grid-cols-1 gap-6 xl:min-h-0 xl:grid-cols-[minmax(0,1fr)_390px]">
         {/* Left/Main Dashboard Column */}
-        <div className="flex min-w-0 flex-col gap-5">
+        <div className="pefi-scroll min-w-0 xl:min-h-0 xl:overflow-y-auto xl:pr-1">
+          <div className="flex flex-col gap-5">
           {loading ? (
             <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500 shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:text-slate-400 dark:shadow-none">
               Loading portfolio...
@@ -395,7 +431,7 @@ export function PortfolioPage() {
                     Total Portfolio Value
                   </div>
                   <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white">
-                    {formatINR(filteredSummary.totalValue)}
+                    {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalValue)}
                   </div>
                   <div className="mt-1 text-xs text-slate-500">
                     Across {filteredSummary.holdingsCount} holdings
@@ -407,7 +443,7 @@ export function PortfolioPage() {
                     Total Invested
                   </div>
                   <div className="mt-2 font-mono text-2xl font-semibold text-slate-800 dark:text-slate-100">
-                    {formatINR(filteredSummary.totalInvested)}
+                    {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalInvested)}
                   </div>
                   <div className="mt-1 text-xs text-slate-500">Cost basis for selected tags</div>
                 </div>
@@ -430,32 +466,45 @@ export function PortfolioPage() {
                               : 'text-rose-600 dark:text-rose-400',
                           ].join(' ')}
                         >
-                          {formatSignedINR(ret)}
+                          {hideAmounts ? formatPct(retPct) : formatSignedINR(ret)}
                         </div>
-                        <div
-                          className={[
-                            'mt-1 inline-flex items-center rounded-md px-2 py-0.5 font-mono text-xs font-medium',
-                            isGain
-                              ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                              : 'bg-rose-500/10 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
-                          ].join(' ')}
-                        >
-                          {formatPct(retPct)} overall
-                        </div>
+                        {hideAmounts ? (
+                          <div className="mt-1 text-xs text-slate-500">Overall return percentage</div>
+                        ) : (
+                          <div
+                            className={[
+                              'mt-1 inline-flex items-center rounded-md px-2 py-0.5 font-mono text-xs font-medium',
+                              isGain
+                                ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                : 'bg-rose-500/10 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
+                            ].join(' ')}
+                          >
+                            {formatPct(retPct)} overall
+                          </div>
+                        )}
                       </>
                     );
                   })()}
                 </div>
               </section>
 
+              {/* Distribution & Growth Charts */}
+              <PortfolioCharts
+                holdings={filteredHoldings}
+                availableTags={availableTags}
+                selectedTags={selectedTags}
+                hideAmounts={hideAmounts}
+              />
+
               {/* Scrollable Holdings Table (10 visible rows, scroll for more, sortable) */}
-              <HoldingsTable holdings={filteredHoldings} />
+              <HoldingsTable holdings={filteredHoldings} hideAmounts={hideAmounts} />
             </>
           )}
+          </div>
         </div>
 
         {/* Right Pane: LLM Agent */}
-        <div className="min-w-0">
+        <div className="min-w-0 xl:h-full xl:min-h-0">
           <PortfolioChatPane
             hasPortfolioData={isConnected && filteredHoldings.length > 0}
             selectedTags={allTagsSelected ? undefined : selectedTags}

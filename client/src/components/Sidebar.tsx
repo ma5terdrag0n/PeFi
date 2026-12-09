@@ -15,7 +15,7 @@ export function Sidebar() {
     ].join(' ');
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white px-4 py-5 transition-colors dark:border-slate-800/80 dark:bg-slate-900/70">
+    <aside className="pefi-scroll flex h-full w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white px-4 py-5 transition-colors dark:border-slate-800/80 dark:bg-slate-900/70">
       <div className="mb-8 flex items-center gap-3 px-2">
         <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 ring-1 ring-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-400">
           <TrendingUp className="h-5 w-5" />

@@ -11,6 +11,7 @@ import { createApp } from '../src/app.js';
 import { BrokerTokenExpiredError } from '../src/brokers/types.js';
 import { UpstoxAdapter } from '../src/brokers/upstox.js';
 import { ZerodhaAdapter } from '../src/brokers/zerodha.js';
+import { buildPortfolioSystemPrompt } from '../src/llm/types.js';
 import {
   PortfolioService,
   aggregateHoldings,
@@ -413,6 +414,79 @@ describe('PeFi API routes', () => {
     assert.equal(chatRes.body.model, 'gemini-2.5-flash');
     assert.ok(capturedGeminiBody.includes('Reliance Industries Ltd'));
     assert.ok(capturedGeminiBody.includes('Parag Parikh Flexi Cap Fund'));
+    assert.ok(capturedGeminiBody.includes('GitHub-Flavored Markdown'));
+    assert.ok(capturedGeminiBody.includes('```chart'));
+  });
+});
+
+describe('buildPortfolioSystemPrompt', () => {
+  it('includes crisp concise, explicit Markdown, and chart schema instructions with and without holdings', () => {
+    const emptyPrompt = buildPortfolioSystemPrompt({
+      connectedBrokers: [],
+      connectedAccounts: [],
+      availableTags: [],
+      summary: {
+        totalValue: 0,
+        totalInvested: 0,
+        totalReturns: 0,
+        totalReturnsPct: 0,
+        holdingsCount: 0,
+      },
+      holdings: [],
+      brokerStatuses: [],
+    });
+
+    assert.ok(emptyPrompt.includes('Crisp & concise'));
+    assert.ok(emptyPrompt.includes('GitHub-Flavored Markdown'));
+    assert.ok(emptyPrompt.includes('```chart'));
+
+    const populatedPrompt = buildPortfolioSystemPrompt({
+      connectedBrokers: ['demo'],
+      connectedAccounts: [{ id: 'demo', broker: 'demo', tag: 'Demo' }],
+      availableTags: ['Demo'],
+      summary: {
+        totalValue: 120000,
+        totalInvested: 100000,
+        totalReturns: 20000,
+        totalReturnsPct: 20,
+        holdingsCount: 1,
+      },
+      holdings: [
+        {
+          id: 'INFY',
+          symbol: 'INFY',
+          name: 'Infosys Ltd',
+          assetType: 'STOCK',
+          brokers: ['demo'],
+          tags: ['Demo'],
+          breakdown: [
+            {
+              accountId: 'demo',
+              broker: 'demo',
+              tag: 'Demo',
+              quantity: 50,
+              invested: 100000,
+              current: 120000,
+              returns: 20000,
+              lastPrice: 2400,
+            },
+          ],
+          quantity: 50,
+          averagePrice: 2000,
+          lastPrice: 2400,
+          invested: 100000,
+          current: 120000,
+          returns: 20000,
+          returnsPct: 20,
+        },
+      ],
+      brokerStatuses: [],
+    });
+
+    assert.ok(populatedPrompt.includes('Crisp & concise'));
+    assert.ok(populatedPrompt.includes('GitHub-Flavored Markdown'));
+    assert.ok(populatedPrompt.includes('```chart'));
+    assert.ok(populatedPrompt.includes('Infosys Ltd'));
   });
 });
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUpRight,
   Check,
   Eye,
@@ -15,13 +16,14 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { HoldingsTable } from '../components/HoldingsTable';
 import { PortfolioCharts } from '../components/PortfolioCharts';
-import { PortfolioChatPane } from '../components/PortfolioChatPane';
+import { PortfolioChatPane, type QueuedChatPrompt } from '../components/PortfolioChatPane';
 import type {
   AggregatedHolding,
   BrokerId,
   PortfolioSnapshot,
   PortfolioSummary,
 } from '../types';
+import { buildPortfolioInsights } from '../utils/chatInsights';
 import {
   brokerLabel,
   formatINR,
@@ -140,6 +142,8 @@ export function PortfolioPage() {
   const [enablingDemo, setEnablingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hideAmounts, setHideAmounts] = useState<boolean>(getInitialHideAmounts);
+  const [chatExpanded, setChatExpanded] = useState(false);
+  const [queuedChatPrompt, setQueuedChatPrompt] = useState<QueuedChatPrompt | null>(null);
 
   useEffect(() => {
     try {
@@ -231,6 +235,11 @@ export function PortfolioPage() {
   );
 
   const isConnected = (snapshot?.connectedAccounts?.length ?? snapshot?.connectedBrokers.length ?? 0) > 0;
+  const activeTagsParam = allTagsSelected ? undefined : selectedTags;
+  const topInsight = useMemo(() => {
+    if (!isConnected || filteredHoldings.length === 0) return null;
+    return buildPortfolioInsights(filteredHoldings, filteredSummary, activeTagsParam)[0] ?? null;
+  }, [isConnected, filteredHoldings, filteredSummary, activeTagsParam]);
   const brokerErrors =
     snapshot?.brokerStatuses.filter((b) => b.status === 'error' || b.status === 'token_expired') ??
     [];
@@ -264,7 +273,16 @@ export function PortfolioPage() {
         </div>
 
         {isConnected && (
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setChatExpanded(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:shadow-none dark:hover:bg-white"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Ask AI Agent</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setHideAmounts((prev) => !prev)}
@@ -322,7 +340,7 @@ export function PortfolioPage() {
         </div>
       )}
 
-      <div className="grid flex-1 grid-cols-1 gap-6 xl:min-h-0 xl:grid-cols-[minmax(0,1fr)_390px]">
+      <div className="grid flex-1 grid-cols-1 gap-6 xl:min-h-0 xl:grid-cols-[minmax(0,1fr)_420px] 2xl:grid-cols-[minmax(0,1fr)_450px]">
         {/* Left/Main Dashboard Column */}
         <div className="pefi-scroll min-w-0 xl:min-h-0 xl:overflow-y-auto xl:pr-1">
           <div className="flex flex-col gap-5">
@@ -421,71 +439,101 @@ export function PortfolioPage() {
                 </section>
               )}
 
-              {/* Single Row: Total Portfolio Value, Invested, Returns */}
+              {/* Single Row: Total Portfolio Value, Invested, Returns + AI Insight Bridge */}
               <section
                 aria-label="Portfolio summary"
-                className="grid grid-cols-1 divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white shadow-xs md:grid-cols-3 md:divide-x md:divide-y-0 dark:divide-slate-800/80 dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
+                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
               >
-                <div className="p-5">
-                  <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Total Portfolio Value
+                <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0 dark:divide-slate-800/80">
+                  <div className="p-5">
+                    <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Total Portfolio Value
+                    </div>
+                    <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white">
+                      {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalValue)}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      Across {filteredSummary.holdingsCount} holdings
+                    </div>
                   </div>
-                  <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white">
-                    {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalValue)}
-                  </div>
-                  <div className="mt-1 text-xs text-slate-500">
-                    Across {filteredSummary.holdingsCount} holdings
-                  </div>
-                </div>
 
-                <div className="p-5">
-                  <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Total Invested
+                  <div className="p-5">
+                    <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Total Invested
+                    </div>
+                    <div className="mt-2 font-mono text-2xl font-semibold text-slate-800 dark:text-slate-100">
+                      {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalInvested)}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500">Cost basis for selected tags</div>
                   </div>
-                  <div className="mt-2 font-mono text-2xl font-semibold text-slate-800 dark:text-slate-100">
-                    {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalInvested)}
-                  </div>
-                  <div className="mt-1 text-xs text-slate-500">Cost basis for selected tags</div>
-                </div>
 
-                <div className="p-5">
-                  <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Total Returns
-                  </div>
-                  {(() => {
-                    const ret = filteredSummary.totalReturns;
-                    const retPct = filteredSummary.totalReturnsPct;
-                    const isGain = ret >= 0;
-                    return (
-                      <>
-                        <div
-                          className={[
-                            'mt-2 font-mono text-2xl font-semibold',
-                            isGain
-                              ? 'text-emerald-600 dark:text-emerald-400'
-                              : 'text-rose-600 dark:text-rose-400',
-                          ].join(' ')}
-                        >
-                          {hideAmounts ? formatPct(retPct) : formatSignedINR(ret)}
-                        </div>
-                        {hideAmounts ? (
-                          <div className="mt-1 text-xs text-slate-500">Overall return percentage</div>
-                        ) : (
+                  <div className="p-5">
+                    <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Total Returns
+                    </div>
+                    {(() => {
+                      const ret = filteredSummary.totalReturns;
+                      const retPct = filteredSummary.totalReturnsPct;
+                      const isGain = ret >= 0;
+                      return (
+                        <>
                           <div
                             className={[
-                              'mt-1 inline-flex items-center rounded-md px-2 py-0.5 font-mono text-xs font-medium',
+                              'mt-2 font-mono text-2xl font-semibold',
                               isGain
-                                ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                                : 'bg-rose-500/10 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-600 dark:text-rose-400',
                             ].join(' ')}
                           >
-                            {formatPct(retPct)} overall
+                            {hideAmounts ? formatPct(retPct) : formatSignedINR(ret)}
                           </div>
-                        )}
-                      </>
-                    );
-                  })()}
+                          {hideAmounts ? (
+                            <div className="mt-1 text-xs text-slate-500">Overall return percentage</div>
+                          ) : (
+                            <div
+                              className={[
+                                'mt-1 inline-flex items-center rounded-md px-2 py-0.5 font-mono text-xs font-medium',
+                                isGain
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                  : 'bg-rose-500/10 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300',
+                              ].join(' ')}
+                            >
+                              {formatPct(retPct)} overall
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
                 </div>
+
+                {topInsight && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-2.5 text-xs dark:border-slate-800/80 dark:bg-slate-950/40">
+                    <div className="flex min-w-0 items-center gap-2 text-slate-600 dark:text-slate-300">
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                      <span className="font-medium text-slate-800 dark:text-slate-100">
+                        {topInsight.title}
+                      </span>
+                      <span className="hidden text-slate-500 sm:inline dark:text-slate-400">
+                        — {topInsight.subtitle}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setQueuedChatPrompt({
+                          id: Date.now(),
+                          text: topInsight.prompt,
+                          expand: true,
+                        })
+                      }
+                      className="group inline-flex shrink-0 items-center gap-1.5 font-medium text-slate-900 transition-colors hover:text-slate-600 dark:text-slate-100 dark:hover:text-white"
+                    >
+                      <span>Explore in AI Agent</span>
+                      <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                    </button>
+                  </div>
+                )}
               </section>
 
               {/* Distribution & Growth Charts */}
@@ -507,7 +555,15 @@ export function PortfolioPage() {
         <div className="min-w-0 xl:h-full xl:min-h-0">
           <PortfolioChatPane
             hasPortfolioData={isConnected && filteredHoldings.length > 0}
-            selectedTags={allTagsSelected ? undefined : selectedTags}
+            holdings={filteredHoldings}
+            summary={filteredSummary}
+            selectedTags={activeTagsParam}
+            expanded={chatExpanded}
+            onExpandedChange={setChatExpanded}
+            queuedPrompt={queuedChatPrompt}
+            onQueuedPromptHandled={(id) =>
+              setQueuedChatPrompt((prev) => (prev?.id === id ? null : prev))
+            }
           />
         </div>
       </div>

@@ -1,0 +1,19 @@
+{
+  "name": "pefi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Personal Finance Portfolio Aggregator & AI Research Assistant",
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c cyan,green \"npm run dev -w server\" \"npm run dev -w client\"",
+    "build": "npm run build -w server && npm run build -w client",
+    "start": "npm run start -w server",
+    "test": "npm test -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

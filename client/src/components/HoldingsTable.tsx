@@ -1,0 +1,153 @@
+import { useMemo, useState } from 'react';
+import { Search } from 'lucide-react';
+import type { AggregatedHolding } from '../types';
+import { brokerLabel, formatINR, formatPct, formatSignedINR } from '../utils/format';
+
+interface HoldingsTableProps {
+  holdings: AggregatedHolding[];
+}
+
+type AssetFilter = 'ALL' | 'STOCK' | 'MUTUAL_FUND';
+
+export function HoldingsTable({ holdings }: HoldingsTableProps) {
+  const [filter, setFilter] = useState<AssetFilter>('ALL');
+  const [query, setQuery] = useState('');
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return holdings.filter((item) => {
+      if (filter !== 'ALL' && item.assetType !== filter) return false;
+      if (!q) return true;
+      return (
+        item.name.toLowerCase().includes(q) ||
+        item.symbol.toLowerCase().includes(q) ||
+        item.brokers.some((b) => b.toLowerCase().includes(q))
+      );
+    });
+  }, [holdings, filter, query]);
+
+  return (
+    <section className="flex flex-col rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-800/80">
+        <div>
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">Investments</h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            Showing {filtered.length} of {holdings.length} holdings
+            {filtered.length > 10 ? ' — scroll to view more' : ''}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-800 dark:bg-slate-950/70">
+            {(['ALL', 'STOCK', 'MUTUAL_FUND'] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setFilter(tab)}
+                className={[
+                  'rounded-md px-2.5 py-1 font-medium transition-colors',
+                  filter === tab
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white dark:shadow-none'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200',
+                ].join(' ')}
+              >
+                {tab === 'ALL' ? 'All' : tab === 'STOCK' ? 'Stocks' : 'Mutual Funds'}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter symbol or fund..."
+              className="w-48 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500/50 focus:outline-none dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200 dark:placeholder-slate-500"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Scrollable container sized to ~10 visible rows (44px header + 10 * ~56px rows = ~604px) */}
+      <div className="pefi-scroll max-h-[604px] overflow-y-auto">
+        <table className="w-full border-collapse text-left text-sm">
+          <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-xs uppercase tracking-wider text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400">
+            <tr>
+              <th className="h-11 px-5 font-medium">Stock / Mutual Fund</th>
+              <th className="h-11 px-4 text-right font-medium">Invested</th>
+              <th className="h-11 px-4 text-right font-medium">Current</th>
+              <th className="h-11 px-5 text-right font-medium">Returns</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/60">
+            {filtered.length === 0 ? (
+              <tr>
+                <td colSpan={4} className="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+                  No holdings match your current filter.
+                </td>
+              </tr>
+            ) : (
+              filtered.map((item) => {
+                const isGain = item.returns >= 0;
+                return (
+                  <tr
+                    key={item.id}
+                    className="h-14 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/35"
+                  >
+                    <td className="px-5 py-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+                            {item.name}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                            <span className="font-mono text-slate-700 dark:text-slate-300">
+                              {item.symbol}
+                            </span>
+                            <span>•</span>
+                            <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                              {item.assetType === 'MUTUAL_FUND' ? 'Mutual Fund' : 'Equity'}
+                            </span>
+                            {item.brokers.map((b) => (
+                              <span
+                                key={b}
+                                className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300"
+                              >
+                                {brokerLabel(b)}
+                              </span>
+                            ))}
+                            <span className="text-slate-400 dark:text-slate-500">
+                              Qty {item.quantity.toFixed(item.assetType === 'MUTUAL_FUND' ? 2 : 0)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono text-slate-700 dark:text-slate-200">
+                      {formatINR(item.invested)}
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-2.5 text-right font-mono font-medium text-slate-900 dark:text-white">
+                      {formatINR(item.current)}
+                    </td>
+                    <td
+                      className={[
+                        'whitespace-nowrap px-5 py-2.5 text-right font-mono',
+                        isGain
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400',
+                      ].join(' ')}
+                    >
+                      <div className="font-medium">{formatSignedINR(item.returns)}</div>
+                      <div className="text-xs opacity-85">{formatPct(item.returnsPct)}</div>
+                    </td>
+                  </tr>
+                );
+              })
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}

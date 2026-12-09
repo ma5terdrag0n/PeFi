@@ -1,0 +1,75 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { getLlmProvider } from '../llm/registry.js';
+import { buildPortfolioSystemPrompt } from '../llm/types.js';
+import { PortfolioService } from '../services/portfolioService.js';
+import { EncryptedStore } from '../storage/encryptedStore.js';
+
+const chatRequestSchema = z.object({
+  message: z.string().trim().min(1, 'Message cannot be empty'),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(['user', 'assistant']),
+        content: z.string(),
+      })
+    )
+    .max(30)
+    .default([]),
+});
+
+export function createChatRouter(
+  store: EncryptedStore,
+  portfolioService: PortfolioService
+): Router {
+  const router = Router();
+
+  router.get('/status', async (_req, res, next) => {
+    try {
+      const data = await store.read();
+      res.json({
+        configured: Boolean(data.llm?.apiKey && data.llm?.model),
+        provider: data.llm?.provider ?? 'gemini',
+        model: data.llm?.model ?? 'gemini-2.5-flash',
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/', async (req, res, next) => {
+    try {
+      const { message, history } = chatRequestSchema.parse(req.body);
+      const data = await store.read();
+
+      if (!data.llm?.apiKey) {
+        res.status(400).json({
+          error: 'LLM API token is not configured. Please add your Gemini API token in Settings.',
+        });
+        return;
+      }
+
+      const portfolio = await portfolioService.getPortfolio();
+      const systemPrompt = buildPortfolioSystemPrompt(portfolio);
+      const provider = getLlmProvider(data.llm.provider);
+
+      const result = await provider.generateReply({
+        apiKey: data.llm.apiKey,
+        model: data.llm.model,
+        systemPrompt,
+        history,
+        userMessage: message,
+      });
+
+      res.json(result);
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid chat payload' });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  return router;
+}

@@ -3,10 +3,11 @@ import { Bot, Send, Settings, Sparkles } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import type { ChatMessage } from '../types';
+import { ChatMarkdown } from './ChatMarkdown';
 
 const STARTER_PROMPTS = [
   'Summarize my portfolio performance and top gainers.',
-  'What is my equity vs mutual fund allocation?',
+  'Show my equity vs mutual fund allocation with a chart.',
   'Which holdings have negative returns right now?',
   'Check for concentration risk across my stocks.',
 ];
@@ -147,16 +148,20 @@ export function PortfolioChatPane({ hasPortfolioData, selectedTags }: PortfolioC
             <div
               key={idx}
               className={[
-                'rounded-xl px-3.5 py-2.5 text-xs leading-relaxed whitespace-pre-wrap',
+                'min-w-0 rounded-xl px-3.5 py-2.5 text-xs leading-relaxed',
                 msg.role === 'user'
-                  ? 'ml-6 border border-emerald-500/25 bg-emerald-50 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100'
-                  : 'mr-4 border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200',
+                  ? 'ml-6 whitespace-pre-wrap border border-emerald-500/25 bg-emerald-50 text-emerald-950 dark:bg-emerald-500/15 dark:text-emerald-100'
+                  : 'mr-2 border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200',
               ].join(' ')}
             >
               <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
                 {msg.role === 'user' ? 'You' : 'PeFi AI'}
               </div>
-              {msg.content}
+              {msg.role === 'assistant' ? (
+                <ChatMarkdown content={msg.content} />
+              ) : (
+                msg.content
+              )}
             </div>
           ))
         )}

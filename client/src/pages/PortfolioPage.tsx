@@ -276,15 +276,6 @@ export function PortfolioPage() {
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
-              onClick={() => setChatExpanded(true)}
-              className="inline-flex items-center gap-2 rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:shadow-none dark:hover:bg-white"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>Ask AI Agent</span>
-            </button>
-
-            <button
-              type="button"
               onClick={() => setHideAmounts((prev) => !prev)}
               aria-label={hideAmounts ? 'Show amounts and returns' : 'Hide amounts and returns'}
               aria-pressed={hideAmounts}

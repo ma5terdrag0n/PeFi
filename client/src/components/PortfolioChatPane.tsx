@@ -5,6 +5,8 @@ import {
   ArrowRight,
   BarChart3,
   Bot,
+  Eye,
+  EyeOff,
   GitCompare,
   Maximize2,
   Minimize2,
@@ -16,13 +18,36 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
-import type { AggregatedHolding, ChatMessage, PortfolioSummary } from '../types';
+import type { AggregatedHolding, ChatMessage, LlmProviderId, PortfolioSummary } from '../types';
 import {
   buildPortfolioInsights,
   FOLLOW_UP_PROMPTS,
   type InsightIconKind,
 } from '../utils/chatInsights';
 import { ChatMarkdown } from './ChatMarkdown';
+
+const AI_PRIVACY_STORAGE_KEY = 'pefi-ai-privacy-mode';
+const AI_MODEL_STORAGE_KEY = 'pefi-ai-model';
+const CHAT_MODEL_OPTIONS = ['gemini-4-hydrogen', 'gemini-flash-latest'] as const;
+
+function getInitialPrivacyMode(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(AI_PRIVACY_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function getInitialSelectedModel(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = window.localStorage.getItem(AI_MODEL_STORAGE_KEY);
+    return saved && saved.trim() ? saved.trim() : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface QueuedChatPrompt {
   id: number;
@@ -72,9 +97,11 @@ export function PortfolioChatPane({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [internalExpanded, setInternalExpanded] = useState(false);
+  const [privacyMode, setPrivacyMode] = useState<boolean>(getInitialPrivacyMode);
+  const [selectedModel, setSelectedModel] = useState<string | null>(getInitialSelectedModel);
   const [status, setStatus] = useState<{
     configured: boolean;
-    provider: string;
+    provider: LlmProviderId;
     model: string;
   } | null>(null);
 
@@ -94,6 +121,14 @@ export function PortfolioChatPane({
     },
     [onExpandedChange]
   );
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AI_PRIVACY_STORAGE_KEY, String(privacyMode));
+    } catch {
+      // Ignore storage failures
+    }
+  }, [privacyMode]);
 
   useEffect(() => {
     api
@@ -128,6 +163,39 @@ export function PortfolioChatPane({
     };
   }, [isExpanded, setExpanded]);
 
+  const activeModel = selectedModel ?? status?.model ?? CHAT_MODEL_OPTIONS[1];
+
+  const modelOptions = useMemo(() => {
+    const opts: string[] = [...CHAT_MODEL_OPTIONS];
+    if (status?.model && !opts.includes(status.model)) {
+      opts.push(status.model);
+    }
+    if (selectedModel && !opts.includes(selectedModel)) {
+      opts.push(selectedModel);
+    }
+    return opts;
+  }, [selectedModel, status?.model]);
+
+  function handleModelChange(nextModel: string) {
+    setSelectedModel(nextModel);
+    try {
+      window.localStorage.setItem(AI_MODEL_STORAGE_KEY, nextModel);
+    } catch {
+      // Ignore storage failures
+    }
+    setStatus((prev) => (prev ? { ...prev, model: nextModel } : prev));
+    if (status?.configured) {
+      void api
+        .saveLlmConfig({
+          provider: status.provider,
+          model: nextModel,
+        })
+        .catch(() => {
+          // Local selection still overrides the model per chat request
+        });
+    }
+  }
+
   const sendMessage = useCallback(
     async (text: string) => {
       const trimmed = text.trim();
@@ -144,6 +212,8 @@ export function PortfolioChatPane({
           message: trimmed,
           history: nextHistory,
           selectedTags,
+          privacyMode,
+          model: activeModel,
         });
         setMessages((prev) => [...prev, { role: 'assistant', content: response.reply }]);
       } catch (err) {
@@ -152,7 +222,7 @@ export function PortfolioChatPane({
         setLoading(false);
       }
     },
-    [loading, messages, selectedTags]
+    [activeModel, loading, messages, privacyMode, selectedTags]
   );
 
   // Handle contextual prompts triggered from dashboard cards
@@ -191,8 +261,8 @@ export function PortfolioChatPane({
   }
 
   const insights = useMemo(
-    () => buildPortfolioInsights(holdings, summary, selectedTags),
-    [holdings, summary, selectedTags]
+    () => buildPortfolioInsights(holdings, summary, selectedTags, privacyMode),
+    [holdings, privacyMode, selectedTags, summary]
   );
 
   const isReadyWithData = Boolean(status?.configured && hasPortfolioData);
@@ -200,8 +270,12 @@ export function PortfolioChatPane({
   const subtitleText = status
     ? status.configured
       ? hasPortfolioData
-        ? `Live context • ${holdings.length} ${holdings.length === 1 ? 'holding' : 'holdings'} indexed`
-        : `Ready • ${status.model}`
+        ? privacyMode
+          ? `Privacy on • ${holdings.length} ${holdings.length === 1 ? 'holding' : 'holdings'} (% only)`
+          : `Live context • ${holdings.length} ${holdings.length === 1 ? 'holding' : 'holdings'} indexed`
+        : privacyMode
+          ? `Ready (Privacy on) • ${activeModel}`
+          : `Ready • ${activeModel}`
       : 'Configure Gemini in Settings to begin'
     : 'Checking assistant status...';
 
@@ -222,7 +296,11 @@ export function PortfolioChatPane({
             <Bot className="h-4 w-4" />
             {isReadyWithData && (
               <span
-                title="Live portfolio context active"
+                title={
+                  privacyMode
+                    ? 'Privacy mode active (% gain & % allocation only)'
+                    : 'Live portfolio context active'
+                }
                 className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-slate-900"
               />
             )}
@@ -234,7 +312,7 @@ export function PortfolioChatPane({
               </h2>
               {isExpanded && status?.configured && (
                 <span className="hidden rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-600 sm:inline-block dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                  {status.model}
+                  {activeModel}
                 </span>
               )}
             </div>
@@ -258,6 +336,32 @@ export function PortfolioChatPane({
               {isExpanded && <span>New chat</span>}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setPrivacyMode((prev) => !prev)}
+            aria-pressed={privacyMode}
+            aria-label={
+              privacyMode
+                ? 'Disable AI privacy mode (send invested and current amounts)'
+                : 'Enable AI privacy mode (hide amounts; send % gain and % allocation only)'
+            }
+            title={
+              privacyMode
+                ? 'Privacy mode ON: sending % gain & % allocation only (click to send amounts)'
+                : 'Privacy mode OFF: click to hide invested/current amounts and send % gain & % allocation only'
+            }
+            className={[
+              'inline-flex items-center gap-1.5 rounded-lg border text-[11px] font-medium transition-colors',
+              isExpanded ? 'px-2 py-1.5' : 'p-1.5',
+              privacyMode
+                ? 'border-emerald-500/40 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25'
+                : 'border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-white',
+            ].join(' ')}
+          >
+            {privacyMode ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {isExpanded && <span>{privacyMode ? 'Privacy on' : 'Privacy'}</span>}
+          </button>
 
           <Link
             to="/settings"
@@ -329,8 +433,11 @@ export function PortfolioChatPane({
                 </p>
 
                 <div className="mt-3 flex flex-wrap gap-1.5">
-                  {['Live holdings context', 'Instant charts', 'Risk & overlap audit'].map(
-                    (capability) => (
+                  {[
+                    privacyMode ? 'Privacy mode (% only)' : 'Live holdings context',
+                    'Instant charts',
+                    'Risk & overlap audit',
+                  ].map((capability) => (
                       <span
                         key={capability}
                         className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
@@ -410,7 +517,7 @@ export function PortfolioChatPane({
 
           {loading && (
             <div className="mr-4 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400">
-              Analyzing portfolio with {status?.model ?? 'Gemini'}...
+              Analyzing portfolio with {activeModel}...
             </div>
           )}
 
@@ -473,6 +580,30 @@ export function PortfolioChatPane({
             >
               <Send className="h-4 w-4" />
             </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>Model</span>
+              <select
+                value={activeModel}
+                onChange={(e) => handleModelChange(e.target.value)}
+                disabled={loading}
+                aria-label="Select Gemini model"
+                title="Switch Gemini model"
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 focus:border-slate-400 focus:outline-none disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-700 dark:focus:border-slate-600"
+              >
+                {modelOptions.map((modelId) => (
+                  <option key={modelId} value={modelId}>
+                    {modelId}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <span className="text-[10px] text-slate-400 dark:text-slate-500">
+              {privacyMode ? 'Privacy on • % only' : 'Enter to send'}
+            </span>
           </div>
         </div>
       </form>

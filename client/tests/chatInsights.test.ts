@@ -95,5 +95,11 @@ describe('buildPortfolioInsights', () => {
     assert.equal(cards[0].id, 'summary');
     assert.equal(cards[1].id, 'winners');
     assert.equal(cards[3].id, 'risk-audit');
+
+    const privateCards = buildPortfolioInsights(holdings, summary, undefined, true);
+    const visualCard = privateCards.find((c) => c.id === 'visual-split');
+    assert.ok(visualCard);
+    assert.match(visualCard.prompt, /allocation percentage and return percentage/);
+    assert.doesNotMatch(visualCard.prompt, /current value/);
   });
 });

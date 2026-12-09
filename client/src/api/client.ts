@@ -143,6 +143,8 @@ export const api = {
     message: string;
     history: ChatMessage[];
     selectedTags?: string[];
+    privacyMode?: boolean;
+    model?: string;
   }): Promise<{ reply: string; provider: LlmProviderId; model: string }> {
     return request('/api/chat', {
       method: 'POST',

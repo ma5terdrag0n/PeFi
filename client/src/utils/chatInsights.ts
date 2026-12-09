@@ -73,7 +73,8 @@ const DEFAULT_INSIGHTS: PortfolioInsightCard[] = [
 export function buildPortfolioInsights(
   holdings: AggregatedHolding[],
   summary: PortfolioSummary | undefined,
-  selectedTags?: string[]
+  selectedTags?: string[],
+  privacyMode = false
 ): PortfolioInsightCard[] {
   if (!holdings.length || !summary || summary.totalValue <= 0) {
     return DEFAULT_INSIGHTS;
@@ -147,7 +148,9 @@ export function buildPortfolioInsights(
     prompt:
       hasStocks && hasMfs
         ? 'Show my equity vs mutual fund allocation and top holdings with an interactive chart.'
-        : 'Create an interactive chart of my top holdings by current value and return percentage.',
+        : privacyMode
+          ? 'Create an interactive chart of my top holdings by portfolio allocation percentage and return percentage.'
+          : 'Create an interactive chart of my top holdings by current value and return percentage.',
     icon: 'chart',
   });
 

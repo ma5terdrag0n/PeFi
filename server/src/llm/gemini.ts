@@ -23,6 +23,8 @@ export class GeminiLlmProvider implements LlmProvider {
   readonly displayName = 'Google Gemini';
   readonly defaultModel = 'gemini-2.5-flash';
   readonly suggestedModels = [
+    'gemini-4-hydrogen',
+    'gemini-flash-latest',
     'gemini-2.5-flash',
     'gemini-2.5-pro',
     'gemini-2.0-flash',

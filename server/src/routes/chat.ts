@@ -17,6 +17,8 @@ const chatRequestSchema = z.object({
     .max(30)
     .default([]),
   selectedTags: z.array(z.string().trim()).optional(),
+  privacyMode: z.boolean().optional().default(false),
+  model: z.string().trim().min(1).optional(),
 });
 
 export function createChatRouter(
@@ -40,7 +42,9 @@ export function createChatRouter(
 
   router.post('/', async (req, res, next) => {
     try {
-      const { message, history, selectedTags } = chatRequestSchema.parse(req.body);
+      const { message, history, selectedTags, privacyMode, model } = chatRequestSchema.parse(
+        req.body
+      );
       const data = await store.read();
 
       if (!data.llm?.apiKey) {
@@ -52,12 +56,13 @@ export function createChatRouter(
 
       const fullPortfolio = await portfolioService.getPortfolio();
       const portfolio = filterPortfolioByTags(fullPortfolio, selectedTags);
-      const systemPrompt = buildPortfolioSystemPrompt(portfolio);
+      const systemPrompt = buildPortfolioSystemPrompt(portfolio, { privacyMode });
       const provider = getLlmProvider(data.llm.provider);
+      const targetModel = model || data.llm.model;
 
       const result = await provider.generateReply({
         apiKey: data.llm.apiKey,
-        model: data.llm.model,
+        model: targetModel,
         systemPrompt,
         history,
         userMessage: message,

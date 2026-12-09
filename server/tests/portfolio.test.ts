@@ -377,6 +377,7 @@ describe('PeFi API routes', () => {
     assert.equal(llmRes.status, 200);
 
     let capturedGeminiBody = '';
+    let capturedGeminiUrl = '';
     globalThis.fetch = async (input, init) => {
       const url =
         typeof input === 'string'
@@ -385,6 +386,7 @@ describe('PeFi API routes', () => {
             ? input.toString()
             : input.url;
       assert.ok(url.startsWith('https://generativelanguage.googleapis.com/'));
+      capturedGeminiUrl = url;
       capturedGeminiBody = String(init?.body ?? '');
       return new Response(
         JSON.stringify({
@@ -416,6 +418,44 @@ describe('PeFi API routes', () => {
     assert.ok(capturedGeminiBody.includes('Parag Parikh Flexi Cap Fund'));
     assert.ok(capturedGeminiBody.includes('GitHub-Flavored Markdown'));
     assert.ok(capturedGeminiBody.includes('```chart'));
+
+    // With privacyMode enabled, no monetary amounts or ₹ values should be sent to Gemini
+    capturedGeminiBody = '';
+    const privateChatRes = await invokeApp<{ reply: string; model: string }>(app, {
+      method: 'POST',
+      path: '/api/chat',
+      body: {
+        message: 'Analyze my allocation and gains',
+        history: [],
+        privacyMode: true,
+      },
+    });
+
+    assert.equal(privateChatRes.status, 200);
+    assert.ok(capturedGeminiBody.includes('Reliance Industries Ltd'));
+    assert.ok(capturedGeminiBody.includes('allocation='));
+    assert.ok(capturedGeminiBody.includes('gain='));
+    assert.equal(capturedGeminiBody.includes('invested='), false);
+    assert.equal(capturedGeminiBody.includes('current='), false);
+    assert.equal(capturedGeminiBody.includes('Total Invested'), false);
+    assert.equal(capturedGeminiBody.includes('Total Current Value'), false);
+    assert.equal(capturedGeminiBody.includes('₹'), false);
+
+    // Switching model directly in chat payload overrides the saved default model
+    capturedGeminiUrl = '';
+    const switchedModelRes = await invokeApp<{ reply: string; model: string }>(app, {
+      method: 'POST',
+      path: '/api/chat',
+      body: {
+        message: 'Check concentration',
+        history: [],
+        model: 'gemini-4-hydrogen',
+      },
+    });
+
+    assert.equal(switchedModelRes.status, 200);
+    assert.equal(switchedModelRes.body.model, 'gemini-4-hydrogen');
+    assert.ok(capturedGeminiUrl.includes('/models/gemini-4-hydrogen:generateContent'));
   });
 });
 
@@ -487,6 +527,110 @@ describe('buildPortfolioSystemPrompt', () => {
     assert.ok(populatedPrompt.includes('GitHub-Flavored Markdown'));
     assert.ok(populatedPrompt.includes('```chart'));
     assert.ok(populatedPrompt.includes('Infosys Ltd'));
+
+    const privacyPrompt = buildPortfolioSystemPrompt(
+      {
+        connectedBrokers: ['zerodha', 'upstox'],
+        connectedAccounts: [
+          { id: 'z1', broker: 'zerodha', tag: 'Personal' },
+          { id: 'u1', broker: 'upstox', tag: 'Dad' },
+        ],
+        availableTags: ['Personal', 'Dad'],
+        summary: {
+          totalValue: 200000,
+          totalInvested: 160000,
+          totalReturns: 40000,
+          totalReturnsPct: 25,
+          holdingsCount: 2,
+        },
+        holdings: [
+          {
+            id: 'INFY',
+            symbol: 'INFY',
+            name: 'Infosys Ltd',
+            assetType: 'STOCK',
+            brokers: ['zerodha', 'upstox'],
+            tags: ['Personal', 'Dad'],
+            breakdown: [
+              {
+                accountId: 'z1',
+                broker: 'zerodha',
+                tag: 'Personal',
+                quantity: 50,
+                invested: 100000,
+                current: 120000,
+                returns: 20000,
+                lastPrice: 2400,
+              },
+              {
+                accountId: 'u1',
+                broker: 'upstox',
+                tag: 'Dad',
+                quantity: 12.5,
+                invested: 20000,
+                current: 30000,
+                returns: 10000,
+                lastPrice: 2400,
+              },
+            ],
+            quantity: 62.5,
+            averagePrice: 1920,
+            lastPrice: 2400,
+            invested: 120000,
+            current: 150000,
+            returns: 30000,
+            returnsPct: 25,
+          },
+          {
+            id: 'TCS',
+            symbol: 'TCS',
+            name: 'Tata Consultancy Services',
+            assetType: 'STOCK',
+            brokers: ['zerodha'],
+            tags: ['Personal'],
+            breakdown: [
+              {
+                accountId: 'z1',
+                broker: 'zerodha',
+                tag: 'Personal',
+                quantity: 12.5,
+                invested: 40000,
+                current: 50000,
+                returns: 10000,
+                lastPrice: 4000,
+              },
+            ],
+            quantity: 12.5,
+            averagePrice: 3200,
+            lastPrice: 4000,
+            invested: 40000,
+            current: 50000,
+            returns: 10000,
+            returnsPct: 25,
+          },
+        ],
+        brokerStatuses: [],
+      },
+      { privacyMode: true }
+    );
+
+    assert.ok(privacyPrompt.includes('PRIVACY MODE'));
+    assert.ok(privacyPrompt.includes('Overall Portfolio Return: 25.00%'));
+    assert.ok(privacyPrompt.includes('allocation=75.00%, gain=25.00%'));
+    assert.ok(privacyPrompt.includes('zerodha [Personal]: allocation=60.00%, gain=20.00%'));
+    assert.ok(privacyPrompt.includes('upstox [Dad]: allocation=15.00%, gain=50.00%'));
+    assert.ok(privacyPrompt.includes('allocation=25.00%, gain=25.00%'));
+    assert.ok(privacyPrompt.includes('"valueType":"percent"'));
+    assert.equal(privacyPrompt.includes('"valueType":"currency"'), false);
+    assert.equal(privacyPrompt.includes('₹'), false);
+    assert.equal(privacyPrompt.includes('invested='), false);
+    assert.equal(privacyPrompt.includes('current='), false);
+    assert.equal(privacyPrompt.includes('qty='), false);
+    assert.equal(privacyPrompt.includes('avg='), false);
+    assert.equal(privacyPrompt.includes('ltp='), false);
+    assert.equal(privacyPrompt.includes('150000'), false);
+    assert.equal(privacyPrompt.includes('120000'), false);
+    assert.equal(privacyPrompt.includes('200000'), false);
   });
 });
 

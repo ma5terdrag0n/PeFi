@@ -1,15 +1,20 @@
-export type BrokerId = 'zerodha' | 'upstox' | 'demo';
+export type ConnectableBrokerId = 'zerodha' | 'upstox';
+
+export type BrokerId = ConnectableBrokerId | 'demo';
 
 export type AssetType = 'STOCK' | 'MUTUAL_FUND';
 
 export type LlmProviderId = 'gemini';
 
 export interface BrokerBreakdownItem {
+  accountId: string;
   broker: BrokerId;
+  tag: string;
   quantity: number;
   invested: number;
   current: number;
   returns: number;
+  lastPrice: number;
 }
 
 export interface AggregatedHolding {
@@ -19,6 +24,7 @@ export interface AggregatedHolding {
   isin?: string;
   assetType: AssetType;
   brokers: BrokerId[];
+  tags: string[];
   breakdown: BrokerBreakdownItem[];
   quantity: number;
   averagePrice: number;
@@ -37,8 +43,20 @@ export interface PortfolioSummary {
   holdingsCount: number;
 }
 
-export interface BrokerSyncStatus {
+export interface ConnectedAccountInfo {
+  id: string;
   broker: BrokerId;
+  tag: string;
+  userName?: string;
+  userId?: string;
+}
+
+export interface BrokerSyncStatus {
+  accountId: string;
+  broker: BrokerId;
+  tag: string;
+  userName?: string;
+  userId?: string;
   connected: boolean;
   status: 'ok' | 'error' | 'token_expired' | 'not_connected';
   holdingsCount: number;
@@ -49,45 +67,38 @@ export interface BrokerSyncStatus {
 
 export interface PortfolioSnapshot {
   connectedBrokers: BrokerId[];
+  connectedAccounts: ConnectedAccountInfo[];
+  availableTags: string[];
   summary: PortfolioSummary;
   holdings: AggregatedHolding[];
   brokerStatuses: BrokerSyncStatus[];
   lastSyncedAt?: string;
 }
 
+export interface MaskedBrokerAccount {
+  id: string;
+  broker: ConnectableBrokerId;
+  tag: string;
+  enabled: boolean;
+  connected: boolean;
+  hasApiKey: boolean;
+  hasApiSecret: boolean;
+  hasAccessToken: boolean;
+  hasRefreshToken: boolean;
+  apiKeyMasked?: string;
+  accessTokenMasked?: string;
+  redirectUri?: string;
+  userId?: string;
+  userName?: string;
+  updatedAt: string;
+  lastRefreshedAt?: string;
+}
+
 export interface MaskedSettingsResponse {
-  brokers: {
-    zerodha: {
-      connected: boolean;
-      hasApiKey: boolean;
-      hasApiSecret: boolean;
-      hasAccessToken: boolean;
-      hasRefreshToken: boolean;
-      apiKeyMasked?: string;
-      accessTokenMasked?: string;
-      userId?: string;
-      userName?: string;
-      updatedAt?: string;
-      lastRefreshedAt?: string;
-    };
-    upstox: {
-      connected: boolean;
-      hasApiKey: boolean;
-      hasApiSecret: boolean;
-      hasAccessToken: boolean;
-      hasRefreshToken: boolean;
-      apiKeyMasked?: string;
-      accessTokenMasked?: string;
-      redirectUri?: string;
-      userId?: string;
-      userName?: string;
-      updatedAt?: string;
-      lastRefreshedAt?: string;
-    };
-    demo: {
-      connected: boolean;
-      updatedAt?: string;
-    };
+  accounts: MaskedBrokerAccount[];
+  demo: {
+    connected: boolean;
+    updatedAt?: string;
   };
   llm: {
     configured: boolean;

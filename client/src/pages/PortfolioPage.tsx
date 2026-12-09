@@ -1,17 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpRight,
+  Check,
   Link2,
   RefreshCw,
   Sparkles,
+  Tag,
   Wallet,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { HoldingsTable } from '../components/HoldingsTable';
 import { PortfolioChatPane } from '../components/PortfolioChatPane';
-import type { PortfolioSnapshot } from '../types';
+import type {
+  AggregatedHolding,
+  BrokerId,
+  PortfolioSnapshot,
+  PortfolioSummary,
+} from '../types';
 import {
   brokerLabel,
   formatINR,
@@ -20,24 +27,128 @@ import {
   formatTimestamp,
 } from '../utils/format';
 
+function aggregateFilteredView(
+  snapshot: PortfolioSnapshot | null,
+  selectedTags: string[]
+): { holdings: AggregatedHolding[]; summary: PortfolioSummary } {
+  if (!snapshot) {
+    return {
+      holdings: [],
+      summary: {
+        totalValue: 0,
+        totalInvested: 0,
+        totalReturns: 0,
+        totalReturnsPct: 0,
+        holdingsCount: 0,
+      },
+    };
+  }
+
+  if (selectedTags.length === 0) {
+    return {
+      holdings: [],
+      summary: {
+        totalValue: 0,
+        totalInvested: 0,
+        totalReturns: 0,
+        totalReturnsPct: 0,
+        holdingsCount: 0,
+      },
+    };
+  }
+
+  const tagSet = new Set(selectedTags);
+  const holdings: AggregatedHolding[] = [];
+
+  for (const h of snapshot.holdings) {
+    const matchingBreakdown = h.breakdown.filter((b) => tagSet.has(b.tag));
+    if (matchingBreakdown.length === 0) continue;
+
+    let quantity = 0;
+    let invested = 0;
+    let current = 0;
+    let weightedPriceNumerator = 0;
+    const brokers = new Set<BrokerId>();
+    const tags = new Set<string>();
+
+    for (const b of matchingBreakdown) {
+      quantity += b.quantity;
+      invested += b.invested;
+      current += b.current;
+      weightedPriceNumerator += b.quantity * b.lastPrice;
+      brokers.add(b.broker);
+      tags.add(b.tag);
+    }
+
+    const returns = current - invested;
+    const returnsPct = invested > 0 ? (returns / invested) * 100 : 0;
+    const averagePrice = quantity > 0 ? invested / quantity : 0;
+    const lastPrice = quantity > 0 ? weightedPriceNumerator / quantity : h.lastPrice;
+
+    holdings.push({
+      ...h,
+      brokers: Array.from(brokers),
+      tags: Array.from(tags),
+      breakdown: matchingBreakdown,
+      quantity,
+      averagePrice,
+      lastPrice,
+      invested,
+      current,
+      returns,
+      returnsPct,
+    });
+  }
+
+  const totalInvested = holdings.reduce((sum, h) => sum + h.invested, 0);
+  const totalValue = holdings.reduce((sum, h) => sum + h.current, 0);
+  const totalReturns = totalValue - totalInvested;
+  const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
+
+  return {
+    holdings,
+    summary: {
+      totalValue,
+      totalInvested,
+      totalReturns,
+      totalReturnsPct,
+      holdingsCount: holdings.length,
+    },
+  };
+}
+
 export function PortfolioPage() {
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [enablingDemo, setEnablingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const syncAvailableTags = useCallback((nextSnapshot: PortfolioSnapshot, resetAll = false) => {
+    const tags = nextSnapshot.availableTags ?? [];
+    setSelectedTags((prev) => {
+      if (resetAll || prev.length === 0) {
+        return tags;
+      }
+      const prevSet = new Set(prev);
+      const kept = tags.filter((t) => prevSet.has(t));
+      return kept.length > 0 ? kept : tags;
+    });
+  }, []);
 
   const loadPortfolio = useCallback(async () => {
     setError(null);
     try {
       const data = await api.getPortfolio();
       setSnapshot(data);
+      syncAvailableTags(data, true);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [syncAvailableTags]);
 
   useEffect(() => {
     void loadPortfolio();
@@ -49,6 +160,7 @@ export function PortfolioPage() {
     try {
       const data = await api.syncPortfolio();
       setSnapshot(data);
+      syncAvailableTags(data, false);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -63,6 +175,7 @@ export function PortfolioPage() {
       await api.setDemoMode(true);
       const data = await api.syncPortfolio();
       setSnapshot(data);
+      syncAvailableTags(data, true);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -70,7 +183,30 @@ export function PortfolioPage() {
     }
   }
 
-  const isConnected = (snapshot?.connectedBrokers.length ?? 0) > 0;
+  const availableTags = snapshot?.availableTags ?? [];
+  const allTagsSelected =
+    availableTags.length > 0 && selectedTags.length === availableTags.length;
+
+  function toggleTag(tag: string) {
+    setSelectedTags((prev) =>
+      prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]
+    );
+  }
+
+  function selectAllTags() {
+    setSelectedTags(availableTags);
+  }
+
+  function clearTags() {
+    setSelectedTags([]);
+  }
+
+  const { holdings: filteredHoldings, summary: filteredSummary } = useMemo(
+    () => aggregateFilteredView(snapshot, selectedTags),
+    [snapshot, selectedTags]
+  );
+
+  const isConnected = (snapshot?.connectedAccounts?.length ?? snapshot?.connectedBrokers.length ?? 0) > 0;
   const brokerErrors =
     snapshot?.brokerStatuses.filter((b) => b.status === 'error' || b.status === 'token_expired') ??
     [];
@@ -85,13 +221,13 @@ export function PortfolioPage() {
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
             {isConnected ? (
               <>
-                <span>Aggregated across:</span>
-                {snapshot?.connectedBrokers.map((broker) => (
+                <span>Connected accounts:</span>
+                {(snapshot?.connectedAccounts ?? []).map((acct) => (
                   <span
-                    key={broker}
+                    key={acct.id}
                     className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
                   >
-                    {brokerLabel(broker)}
+                    {brokerLabel(acct.broker)} • {acct.tag}
                   </span>
                 ))}
                 <span>•</span>
@@ -128,13 +264,15 @@ export function PortfolioPage() {
         <div className="space-y-2">
           {brokerErrors.map((b) => (
             <div
-              key={b.broker}
+              key={b.accountId}
               className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/30 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200"
             >
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
                 <span>
-                  <strong className="font-semibold">{brokerLabel(b.broker)}:</strong>{' '}
+                  <strong className="font-semibold">
+                    {brokerLabel(b.broker)} ({b.tag}):
+                  </strong>{' '}
                   {b.error || 'Failed to sync holdings.'}
                 </span>
               </div>
@@ -165,9 +303,9 @@ export function PortfolioPage() {
                 Connect a broker API to get started
               </h2>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                No broker API is connected yet. Add your Zerodha Kite or Upstox API tokens in
-                Settings so PeFi can securely fetch, aggregate, and track your stocks and mutual
-                funds on the backend.
+                No broker API is connected yet. Add one or more Zerodha Kite or Upstox accounts
+                with custom tags in Settings so PeFi can securely fetch, aggregate, and filter
+                your stocks and mutual funds.
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -176,7 +314,7 @@ export function PortfolioPage() {
                   className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-500 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
                 >
                   <Wallet className="h-4 w-4" />
-                  <span>Connect Broker in Settings</span>
+                  <span>Add Broker in Settings</span>
                   <ArrowUpRight className="h-4 w-4" />
                 </Link>
 
@@ -193,6 +331,60 @@ export function PortfolioPage() {
             </div>
           ) : (
             <>
+              {/* Multi-Select Tag Filter Bar */}
+              {availableTags.length > 0 && (
+                <section
+                  aria-label="Account tag filter"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                      <Tag className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
+                      <span>Filter by Tags:</span>
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={allTagsSelected ? clearTags : selectAllTags}
+                      className={[
+                        'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
+                        allTagsSelected
+                          ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                          : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:bg-slate-800',
+                      ].join(' ')}
+                    >
+                      <span>{allTagsSelected ? 'All Selected' : 'Select All'}</span>
+                    </button>
+
+                    {availableTags.map((tag) => {
+                      const active = selectedTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => toggleTag(tag)}
+                          aria-pressed={active}
+                          className={[
+                            'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors',
+                            active
+                              ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500 dark:text-white'
+                              : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800',
+                          ].join(' ')}
+                        >
+                          {active && <Check className="h-3 w-3" />}
+                          <span>{tag}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {selectedTags.length} of {availableTags.length} tag
+                    {availableTags.length === 1 ? '' : 's'} active
+                  </span>
+                </section>
+              )}
+
               {/* Single Row: Total Portfolio Value, Invested, Returns */}
               <section
                 aria-label="Portfolio summary"
@@ -203,10 +395,10 @@ export function PortfolioPage() {
                     Total Portfolio Value
                   </div>
                   <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white">
-                    {formatINR(snapshot?.summary.totalValue ?? 0)}
+                    {formatINR(filteredSummary.totalValue)}
                   </div>
                   <div className="mt-1 text-xs text-slate-500">
-                    Across {snapshot?.summary.holdingsCount ?? 0} holdings
+                    Across {filteredSummary.holdingsCount} holdings
                   </div>
                 </div>
 
@@ -215,9 +407,9 @@ export function PortfolioPage() {
                     Total Invested
                   </div>
                   <div className="mt-2 font-mono text-2xl font-semibold text-slate-800 dark:text-slate-100">
-                    {formatINR(snapshot?.summary.totalInvested ?? 0)}
+                    {formatINR(filteredSummary.totalInvested)}
                   </div>
-                  <div className="mt-1 text-xs text-slate-500">Cost basis across brokers</div>
+                  <div className="mt-1 text-xs text-slate-500">Cost basis for selected tags</div>
                 </div>
 
                 <div className="p-5">
@@ -225,8 +417,8 @@ export function PortfolioPage() {
                     Total Returns
                   </div>
                   {(() => {
-                    const ret = snapshot?.summary.totalReturns ?? 0;
-                    const retPct = snapshot?.summary.totalReturnsPct ?? 0;
+                    const ret = filteredSummary.totalReturns;
+                    const retPct = filteredSummary.totalReturnsPct;
                     const isGain = ret >= 0;
                     return (
                       <>
@@ -256,15 +448,18 @@ export function PortfolioPage() {
                 </div>
               </section>
 
-              {/* Scrollable Holdings Table (10 visible rows, scroll for more) */}
-              <HoldingsTable holdings={snapshot?.holdings ?? []} />
+              {/* Scrollable Holdings Table (10 visible rows, scroll for more, sortable) */}
+              <HoldingsTable holdings={filteredHoldings} />
             </>
           )}
         </div>
 
         {/* Right Pane: LLM Agent */}
         <div className="min-w-0">
-          <PortfolioChatPane hasPortfolioData={isConnected && (snapshot?.holdings.length ?? 0) > 0} />
+          <PortfolioChatPane
+            hasPortfolioData={isConnected && filteredHoldings.length > 0}
+            selectedTags={allTagsSelected ? undefined : selectedTags}
+          />
         </div>
       </div>
     </div>

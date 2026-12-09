@@ -1,7 +1,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { PersistedStoreData } from '../types/index.js';
+import type {
+  PersistedStoreData,
+  StoredBrokerAccount,
+} from '../types/index.js';
 
 const ALGORITHM = 'aes-256-gcm';
 const IV_LENGTH = 12;
@@ -14,9 +17,57 @@ interface EncryptedEnvelope {
 }
 
 const DEFAULT_DATA: PersistedStoreData = {
-  version: 1,
-  brokers: {},
+  version: 2,
+  brokerAccounts: [],
 };
+
+export function normalizeStoreData(raw: Partial<PersistedStoreData>): PersistedStoreData {
+  const accounts: StoredBrokerAccount[] = Array.isArray(raw.brokerAccounts)
+    ? raw.brokerAccounts.map((acct) => ({
+        ...acct,
+        tag: acct.tag?.trim() || 'Default',
+        enabled: acct.enabled ?? true,
+      }))
+    : [];
+
+  let demo = raw.demo;
+
+  // Migrate v1 single-account `brokers` map into `brokerAccounts`
+  if (accounts.length === 0 && raw.brokers) {
+    if (raw.brokers.zerodha) {
+      const z = raw.brokers.zerodha;
+      accounts.push({
+        ...z,
+        id: z.id || 'zerodha-default',
+        broker: 'zerodha',
+        tag: z.tag?.trim() || 'Default',
+        enabled: z.enabled ?? true,
+      });
+    }
+    if (raw.brokers.upstox) {
+      const u = raw.brokers.upstox;
+      accounts.push({
+        ...u,
+        id: u.id || 'upstox-default',
+        broker: 'upstox',
+        tag: u.tag?.trim() || 'Default',
+        enabled: u.enabled ?? true,
+      });
+    }
+    if (!demo && raw.brokers.demo) {
+      demo = raw.brokers.demo;
+    }
+  }
+
+  return {
+    version: 2,
+    brokerAccounts: accounts,
+    demo,
+    pendingOAuth: raw.pendingOAuth,
+    llm: raw.llm,
+    portfolioCache: raw.portfolioCache,
+  };
+}
 
 export function maskSecret(value?: string): string | undefined {
   if (!value) return undefined;
@@ -100,7 +151,7 @@ export class EncryptedStore {
     try {
       const raw = await fs.readFile(this.storePath, 'utf8');
       const envelope = JSON.parse(raw) as EncryptedEnvelope;
-      return this.decrypt(envelope, key);
+      return normalizeStoreData(this.decrypt(envelope, key));
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === 'ENOENT') {
@@ -113,10 +164,11 @@ export class EncryptedStore {
   }
 
   async write(data: PersistedStoreData): Promise<void> {
+    const normalized = normalizeStoreData(data);
     const task = this.writeQueue.then(async () => {
       const key = await this.ensureKey();
       await fs.mkdir(this.dataDir, { recursive: true });
-      const envelope = this.encrypt(data, key);
+      const envelope = this.encrypt(normalized, key);
       const tmpPath = `${this.storePath}.tmp`;
       await fs.writeFile(tmpPath, JSON.stringify(envelope, null, 2), {
         encoding: 'utf8',

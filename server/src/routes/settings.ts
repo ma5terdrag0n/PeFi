@@ -1,49 +1,58 @@
+import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { getLlmProvider, listLlmProviders } from '../llm/registry.js';
 import { PortfolioService } from '../services/portfolioService.js';
 import { EncryptedStore, maskSecret } from '../storage/encryptedStore.js';
-import type { MaskedSettingsResponse, PersistedStoreData } from '../types/index.js';
+import type {
+  ConnectableBrokerId,
+  MaskedBrokerAccount,
+  MaskedSettingsResponse,
+  PersistedStoreData,
+  StoredBrokerAccount,
+  UpstoxAccount,
+  ZerodhaAccount,
+} from '../types/index.js';
+
+class HttpValidationError extends Error {
+  constructor(
+    public readonly statusCode: number,
+    message: string
+  ) {
+    super(message);
+    this.name = 'HttpValidationError';
+  }
+}
+
+export function buildMaskedAccount(acct: StoredBrokerAccount): MaskedBrokerAccount {
+  return {
+    id: acct.id,
+    broker: acct.broker,
+    tag: acct.tag,
+    enabled: acct.enabled,
+    connected: Boolean(acct.enabled && acct.accessToken),
+    hasApiKey: Boolean(acct.apiKey),
+    hasApiSecret: Boolean(acct.apiSecret),
+    hasAccessToken: Boolean(acct.accessToken),
+    hasRefreshToken: Boolean(acct.refreshToken),
+    apiKeyMasked: maskSecret(acct.apiKey),
+    accessTokenMasked: maskSecret(acct.accessToken),
+    redirectUri: acct.broker === 'upstox' ? acct.redirectUri : undefined,
+    userId: acct.userId,
+    userName: acct.userName,
+    updatedAt: acct.updatedAt,
+    lastRefreshedAt: acct.lastRefreshedAt,
+  };
+}
 
 export function buildMaskedSettings(data: PersistedStoreData): MaskedSettingsResponse {
-  const zCreds = data.brokers.zerodha;
-  const uCreds = data.brokers.upstox;
-  const dCreds = data.brokers.demo;
   const llm = data.llm;
 
   return {
-    brokers: {
-      zerodha: {
-        connected: Boolean(zCreds?.enabled && zCreds.accessToken),
-        hasApiKey: Boolean(zCreds?.apiKey),
-        hasApiSecret: Boolean(zCreds?.apiSecret),
-        hasAccessToken: Boolean(zCreds?.accessToken),
-        hasRefreshToken: Boolean(zCreds?.refreshToken),
-        apiKeyMasked: maskSecret(zCreds?.apiKey),
-        accessTokenMasked: maskSecret(zCreds?.accessToken),
-        userId: zCreds?.userId,
-        userName: zCreds?.userName,
-        updatedAt: zCreds?.updatedAt,
-        lastRefreshedAt: zCreds?.lastRefreshedAt,
-      },
-      upstox: {
-        connected: Boolean(uCreds?.enabled && uCreds.accessToken),
-        hasApiKey: Boolean(uCreds?.apiKey),
-        hasApiSecret: Boolean(uCreds?.apiSecret),
-        hasAccessToken: Boolean(uCreds?.accessToken),
-        hasRefreshToken: Boolean(uCreds?.refreshToken),
-        apiKeyMasked: maskSecret(uCreds?.apiKey),
-        accessTokenMasked: maskSecret(uCreds?.accessToken),
-        redirectUri: uCreds?.redirectUri,
-        userId: uCreds?.userId,
-        userName: uCreds?.userName,
-        updatedAt: uCreds?.updatedAt,
-        lastRefreshedAt: uCreds?.lastRefreshedAt,
-      },
-      demo: {
-        connected: Boolean(dCreds?.enabled),
-        updatedAt: dCreds?.updatedAt,
-      },
+    accounts: data.brokerAccounts.map(buildMaskedAccount),
+    demo: {
+      connected: Boolean(data.demo?.enabled),
+      updatedAt: data.demo?.updatedAt,
     },
     llm: {
       configured: Boolean(llm?.apiKey && llm?.model),
@@ -57,23 +66,56 @@ export function buildMaskedSettings(data: PersistedStoreData): MaskedSettingsRes
   };
 }
 
-const zerodhaSchema = z.object({
+function ensureUniqueTag(
+  accounts: StoredBrokerAccount[],
+  broker: ConnectableBrokerId,
+  tag: string,
+  excludeAccountId?: string
+): void {
+  const normalized = tag.trim().toLowerCase();
+  const conflict = accounts.find(
+    (a) =>
+      a.broker === broker &&
+      a.id !== excludeAccountId &&
+      a.tag.trim().toLowerCase() === normalized
+  );
+  if (conflict) {
+    const label = broker === 'zerodha' ? 'Zerodha' : 'Upstox';
+    throw new HttpValidationError(
+      409,
+      `Tag "${tag.trim()}" already exists for ${label}. Tags must be unique per broker.`
+    );
+  }
+}
+
+const createAccountSchema = z.object({
+  broker: z.enum(['zerodha', 'upstox']),
+  tag: z.string().trim().min(1, 'Account tag is required').max(40, 'Tag must be 40 characters or fewer'),
+  enabled: z.boolean().optional(),
   apiKey: z.string().trim().optional(),
   apiSecret: z.string().trim().optional(),
   accessToken: z.string().trim().optional(),
   refreshToken: z.string().trim().optional(),
   requestToken: z.string().trim().optional(),
-  enabled: z.boolean().optional(),
+  redirectUri: z.string().trim().optional(),
+  authCode: z.string().trim().optional(),
 });
 
-const upstoxSchema = z.object({
-  accessToken: z.string().trim().optional(),
+const updateAccountSchema = z.object({
+  tag: z
+    .string()
+    .trim()
+    .min(1, 'Account tag is required')
+    .max(40, 'Tag must be 40 characters or fewer')
+    .optional(),
+  enabled: z.boolean().optional(),
   apiKey: z.string().trim().optional(),
   apiSecret: z.string().trim().optional(),
-  redirectUri: z.string().trim().optional(),
+  accessToken: z.string().trim().optional(),
   refreshToken: z.string().trim().optional(),
+  requestToken: z.string().trim().optional(),
+  redirectUri: z.string().trim().optional(),
   authCode: z.string().trim().optional(),
-  enabled: z.boolean().optional(),
 });
 
 const demoSchema = z.object({
@@ -101,80 +143,296 @@ export function createSettingsRouter(
     }
   });
 
-  router.put('/brokers/zerodha', async (req, res, next) => {
+  router.post('/accounts', async (req, res, next) => {
     try {
-      const body = zerodhaSchema.parse(req.body);
+      const body = createAccountSchema.parse(req.body);
       const now = new Date().toISOString();
+      const id = crypto.randomUUID();
+      let createdAccount: StoredBrokerAccount | undefined;
 
-      const updated = await store.update((current) => {
-        const prev = current.brokers.zerodha;
-        const apiKey = body.apiKey || prev?.apiKey || '';
-        const accessToken = body.accessToken || prev?.accessToken || '';
-        const apiSecret =
-          body.apiSecret !== undefined ? body.apiSecret || prev?.apiSecret : prev?.apiSecret;
-        const refreshToken =
-          body.refreshToken !== undefined
-            ? body.refreshToken || prev?.refreshToken
-            : prev?.refreshToken;
-        const requestToken =
-          body.requestToken !== undefined
-            ? body.requestToken || prev?.requestToken
-            : prev?.requestToken;
+      await store.update((current) => {
+        ensureUniqueTag(current.brokerAccounts, body.broker, body.tag);
 
-        if (!apiKey) {
-          throw new Error('Zerodha API Key is required.');
+        if (body.broker === 'zerodha') {
+          const apiKey = body.apiKey ?? '';
+          const accessToken = body.accessToken ?? '';
+          const apiSecret = body.apiSecret || undefined;
+
+          if (!apiKey) {
+            throw new HttpValidationError(400, 'Zerodha API Key is required.');
+          }
+          if (!accessToken && !apiSecret) {
+            throw new HttpValidationError(
+              400,
+              'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
+            );
+          }
+
+          const account: ZerodhaAccount = {
+            id,
+            broker: 'zerodha',
+            tag: body.tag,
+            enabled: body.enabled ?? true,
+            apiKey,
+            apiSecret,
+            accessToken,
+            refreshToken: body.refreshToken || undefined,
+            requestToken: body.requestToken || undefined,
+            updatedAt: now,
+          };
+          createdAccount = account;
+
+          return {
+            ...current,
+            brokerAccounts: [...current.brokerAccounts, account],
+            portfolioCache: undefined,
+          };
         }
-        if (!accessToken && !apiSecret) {
-          throw new Error(
-            'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
+
+        const accessToken = body.accessToken ?? '';
+        const apiKey = body.apiKey || undefined;
+        const apiSecret = body.apiSecret || undefined;
+
+        if (!accessToken && !(apiKey && apiSecret)) {
+          throw new HttpValidationError(
+            400,
+            'Provide your Upstox API Key & API Secret (to log in via Upstox) or a direct Access Token.'
           );
         }
 
+        const account: UpstoxAccount = {
+          id,
+          broker: 'upstox',
+          tag: body.tag,
+          enabled: body.enabled ?? true,
+          accessToken,
+          apiKey,
+          apiSecret,
+          redirectUri: body.redirectUri || undefined,
+          refreshToken: body.refreshToken || undefined,
+          authCode: body.authCode || undefined,
+          updatedAt: now,
+        };
+        createdAccount = account;
+
         return {
           ...current,
-          brokers: {
-            ...current.brokers,
-            zerodha: {
-              enabled: body.enabled ?? true,
-              apiKey,
-              apiSecret,
-              accessToken,
-              refreshToken,
-              requestToken,
-              userId: prev?.userId,
-              userName: prev?.userName,
-              updatedAt: now,
-              lastRefreshedAt: prev?.lastRefreshedAt,
-            },
-          },
+          brokerAccounts: [...current.brokerAccounts, account],
           portfolioCache: undefined,
         };
       });
 
-      // If user supplied requestToken, exchange it via KiteConnect.generateSession() right away
-      if (body.requestToken && updated.brokers.zerodha) {
-        await portfolioService.completeZerodhaLogin(body.requestToken);
+      if (body.broker === 'zerodha' && body.requestToken) {
+        await portfolioService.completeAccountLogin(id, { requestToken: body.requestToken });
+      } else if (body.broker === 'upstox' && body.authCode) {
+        await portfolioService.completeAccountLogin(id, {
+          code: body.authCode,
+          redirectUri: body.redirectUri,
+        });
       }
 
       const fresh = await store.read();
-      res.json(buildMaskedSettings(fresh));
+      const freshAccount = fresh.brokerAccounts.find((a) => a.id === id) ?? createdAccount!;
+      res.status(201).json({
+        account: buildMaskedAccount(freshAccount),
+        settings: buildMaskedSettings(fresh),
+      });
     } catch (err) {
       if (err instanceof z.ZodError) {
         res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid input' });
         return;
       }
-      if (err instanceof Error && (err.message.includes('required') || err.message.includes('Provide your Zerodha'))) {
-        res.status(400).json({ error: err.message });
+      if (err instanceof HttpValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
         return;
       }
       next(err);
     }
   });
 
-  router.get('/brokers/zerodha/login-url', async (_req, res, next) => {
+  router.put('/accounts/:id', async (req, res, next) => {
     try {
-      const loginUrl = await portfolioService.getZerodhaLoginUrl();
+      const accountId = req.params.id;
+      const body = updateAccountSchema.parse(req.body);
+      const now = new Date().toISOString();
+      let updatedAccount: StoredBrokerAccount | undefined;
+
+      await store.update((current) => {
+        const existing = current.brokerAccounts.find((a) => a.id === accountId);
+        if (!existing) {
+          throw new HttpValidationError(404, 'Broker account not found.');
+        }
+
+        const nextTag = body.tag ?? existing.tag;
+        ensureUniqueTag(current.brokerAccounts, existing.broker, nextTag, accountId);
+
+        if (existing.broker === 'zerodha') {
+          const apiKey = body.apiKey || existing.apiKey;
+          const accessToken = body.accessToken || existing.accessToken;
+          const apiSecret = body.apiSecret || existing.apiSecret;
+          const refreshToken = body.refreshToken || existing.refreshToken;
+          const requestToken = body.requestToken || existing.requestToken;
+
+          if (!apiKey) {
+            throw new HttpValidationError(400, 'Zerodha API Key is required.');
+          }
+          if (!accessToken && !apiSecret) {
+            throw new HttpValidationError(
+              400,
+              'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
+            );
+          }
+
+          updatedAccount = {
+            ...existing,
+            tag: nextTag,
+            enabled: body.enabled ?? existing.enabled,
+            apiKey,
+            apiSecret,
+            accessToken,
+            refreshToken,
+            requestToken,
+            updatedAt: now,
+          };
+        } else {
+          const accessToken = body.accessToken || existing.accessToken;
+          const apiKey = body.apiKey || existing.apiKey;
+          const apiSecret = body.apiSecret || existing.apiSecret;
+          const refreshToken = body.refreshToken || existing.refreshToken;
+          const authCode = body.authCode || existing.authCode;
+          const redirectUri =
+            body.redirectUri !== undefined
+              ? body.redirectUri || existing.redirectUri
+              : existing.redirectUri;
+
+          if (!accessToken && !(apiKey && apiSecret)) {
+            throw new HttpValidationError(
+              400,
+              'Provide your Upstox API Key & API Secret (to log in via Upstox) or a direct Access Token.'
+            );
+          }
+
+          updatedAccount = {
+            ...existing,
+            tag: nextTag,
+            enabled: body.enabled ?? existing.enabled,
+            accessToken,
+            apiKey,
+            apiSecret,
+            redirectUri,
+            refreshToken,
+            authCode,
+            updatedAt: now,
+          };
+        }
+
+        return {
+          ...current,
+          brokerAccounts: current.brokerAccounts.map((a) =>
+            a.id === accountId ? updatedAccount! : a
+          ),
+          portfolioCache: undefined,
+        };
+      });
+
+      if (updatedAccount?.broker === 'zerodha' && body.requestToken) {
+        await portfolioService.completeAccountLogin(accountId, {
+          requestToken: body.requestToken,
+        });
+      } else if (updatedAccount?.broker === 'upstox' && body.authCode) {
+        await portfolioService.completeAccountLogin(accountId, {
+          code: body.authCode,
+          redirectUri: body.redirectUri,
+        });
+      }
+
+      const fresh = await store.read();
+      const freshAccount = fresh.brokerAccounts.find((a) => a.id === accountId) ?? updatedAccount!;
+      res.json({
+        account: buildMaskedAccount(freshAccount),
+        settings: buildMaskedSettings(fresh),
+      });
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid input' });
+        return;
+      }
+      if (err instanceof HttpValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.delete('/accounts/:id', async (req, res, next) => {
+    try {
+      const accountId = req.params.id;
+      const data = await store.read();
+      if (!data.brokerAccounts.some((a) => a.id === accountId)) {
+        res.status(404).json({ error: 'Broker account not found.' });
+        return;
+      }
+
+      const updated = await store.update((current) => ({
+        ...current,
+        brokerAccounts: current.brokerAccounts.filter((a) => a.id !== accountId),
+        pendingOAuth:
+          current.pendingOAuth?.accountId === accountId ? undefined : current.pendingOAuth,
+        portfolioCache: undefined,
+      }));
+      res.json(buildMaskedSettings(updated));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/accounts/:id/login-url', async (req, res, next) => {
+    try {
+      const redirectUri =
+        typeof req.query.redirectUri === 'string' ? req.query.redirectUri : undefined;
+      const loginUrl = await portfolioService.getAccountLoginUrl(req.params.id, redirectUri);
       res.json({ loginUrl });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/accounts/:id/callback', async (req, res, next) => {
+    try {
+      const body = z
+        .object({
+          requestToken: z.string().trim().optional(),
+          code: z.string().trim().optional(),
+          redirectUri: z.string().trim().optional(),
+        })
+        .parse(req.body ?? {});
+
+      if (!body.requestToken && !body.code) {
+        res.status(400).json({ error: 'requestToken or authorization code is required' });
+        return;
+      }
+
+      await portfolioService.completeAccountLogin(req.params.id, body);
+      const fresh = await store.read();
+      res.json(buildMaskedSettings(fresh));
+    } catch (err) {
+      if (err instanceof z.ZodError) {
+        res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid callback payload' });
+        return;
+      }
+      next(err);
+    }
+  });
+
+  router.post('/accounts/:id/refresh', async (req, res, next) => {
+    try {
+      const result = await portfolioService.refreshAccountToken(req.params.id);
+      const fresh = await store.read();
+      res.json({
+        refreshedAt: result.refreshedAt,
+        settings: buildMaskedSettings(fresh),
+      });
     } catch (err) {
       next(err);
     }
@@ -189,6 +447,8 @@ export function createSettingsRouter(
       const status = typeof req.query.status === 'string' ? req.query.status : 'success';
       const requestToken =
         typeof req.query.request_token === 'string' ? req.query.request_token.trim() : '';
+      const explicitAccountId =
+        typeof req.query.accountId === 'string' ? req.query.accountId.trim() : undefined;
 
       if (status !== 'success' || !requestToken) {
         res.redirect(
@@ -201,105 +461,15 @@ export function createSettingsRouter(
         return;
       }
 
-      await portfolioService.completeZerodhaLogin(requestToken);
+      const accountId = await portfolioService.resolveOAuthAccountId(
+        'zerodha',
+        explicitAccountId
+      );
+      await portfolioService.completeAccountLogin(accountId, { requestToken });
       res.redirect(redirectTarget('zerodha=connected'));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Zerodha login callback failed.';
       res.redirect(redirectTarget(`zerodha_error=${encodeURIComponent(message)}`));
-    }
-  });
-
-  router.post('/brokers/zerodha/callback', async (req, res, next) => {
-    try {
-      const { requestToken } = z
-        .object({
-          requestToken: z.string().trim().min(1, 'request_token is required'),
-        })
-        .parse(req.body);
-
-      await portfolioService.completeZerodhaLogin(requestToken);
-      const fresh = await store.read();
-      res.json(buildMaskedSettings(fresh));
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid request_token' });
-        return;
-      }
-      next(err);
-    }
-  });
-
-  router.put('/brokers/upstox', async (req, res, next) => {
-    try {
-      const body = upstoxSchema.parse(req.body);
-      const now = new Date().toISOString();
-
-      const updated = await store.update((current) => {
-        const prev = current.brokers.upstox;
-        const accessToken = body.accessToken || prev?.accessToken || '';
-        const apiKey = body.apiKey !== undefined ? body.apiKey || prev?.apiKey : prev?.apiKey;
-        const apiSecret = body.apiSecret !== undefined ? body.apiSecret || prev?.apiSecret : prev?.apiSecret;
-        const refreshToken =
-          body.refreshToken !== undefined ? body.refreshToken || prev?.refreshToken : prev?.refreshToken;
-        const authCode = body.authCode !== undefined ? body.authCode || prev?.authCode : prev?.authCode;
-        const redirectUri =
-          body.redirectUri !== undefined ? body.redirectUri || prev?.redirectUri : prev?.redirectUri;
-
-        if (!accessToken && !(apiKey && apiSecret)) {
-          throw new Error(
-            'Provide your Upstox API Key & API Secret (to log in via Upstox) or a direct Access Token.'
-          );
-        }
-
-        return {
-          ...current,
-          brokers: {
-            ...current.brokers,
-            upstox: {
-              enabled: body.enabled ?? true,
-              accessToken,
-              apiKey,
-              apiSecret,
-              redirectUri,
-              refreshToken,
-              authCode,
-              userId: prev?.userId,
-              userName: prev?.userName,
-              updatedAt: now,
-              lastRefreshedAt: prev?.lastRefreshedAt,
-            },
-          },
-          portfolioCache: undefined,
-        };
-      });
-
-      if (body.authCode && updated.brokers.upstox) {
-        await portfolioService.completeUpstoxLogin(body.authCode, body.redirectUri);
-      }
-
-      const fresh = await store.read();
-      res.json(buildMaskedSettings(fresh));
-    } catch (err) {
-      if (err instanceof z.ZodError) {
-        res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid input' });
-        return;
-      }
-      if (err instanceof Error && err.message.includes('Provide your Upstox')) {
-        res.status(400).json({ error: err.message });
-        return;
-      }
-      next(err);
-    }
-  });
-
-  router.get('/brokers/upstox/login-url', async (req, res, next) => {
-    try {
-      const redirectUri =
-        typeof req.query.redirectUri === 'string' ? req.query.redirectUri : undefined;
-      const loginUrl = await portfolioService.getUpstoxLoginUrl(redirectUri);
-      res.json({ loginUrl });
-    } catch (err) {
-      next(err);
     }
   });
 
@@ -311,6 +481,7 @@ export function createSettingsRouter(
     try {
       const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
       const errorParam = typeof req.query.error === 'string' ? req.query.error : '';
+      const stateParam = typeof req.query.state === 'string' ? req.query.state : undefined;
 
       if (errorParam || !code) {
         res.redirect(
@@ -323,7 +494,12 @@ export function createSettingsRouter(
         return;
       }
 
-      await portfolioService.completeUpstoxLogin(code);
+      const accountId = await portfolioService.resolveOAuthAccountId(
+        'upstox',
+        undefined,
+        stateParam
+      );
+      await portfolioService.completeAccountLogin(accountId, { code });
       res.redirect(redirectTarget('upstox=connected'));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Upstox login callback failed.';
@@ -331,21 +507,38 @@ export function createSettingsRouter(
     }
   });
 
-  router.post('/brokers/upstox/callback', async (req, res, next) => {
+  // Fallback OAuth completion when frontend receives ?request_token=... or ?code=...
+  router.post('/oauth/complete', async (req, res, next) => {
     try {
-      const { code, redirectUri } = z
+      const body = z
         .object({
-          code: z.string().trim().min(1, 'Authorization code is required'),
+          broker: z.enum(['zerodha', 'upstox']),
+          accountId: z.string().trim().optional(),
+          state: z.string().trim().optional(),
+          requestToken: z.string().trim().optional(),
+          code: z.string().trim().optional(),
           redirectUri: z.string().trim().optional(),
         })
-        .parse(req.body);
+        .parse(req.body ?? {});
 
-      await portfolioService.completeUpstoxLogin(code, redirectUri);
+      const targetId = await portfolioService.resolveOAuthAccountId(
+        body.broker,
+        body.accountId,
+        body.state
+      );
+      const updated = await portfolioService.completeAccountLogin(targetId, {
+        requestToken: body.requestToken,
+        code: body.code,
+        redirectUri: body.redirectUri,
+      });
       const fresh = await store.read();
-      res.json(buildMaskedSettings(fresh));
+      res.json({
+        account: buildMaskedAccount(updated),
+        settings: buildMaskedSettings(fresh),
+      });
     } catch (err) {
       if (err instanceof z.ZodError) {
-        res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid authorization code' });
+        res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid OAuth callback payload' });
         return;
       }
       next(err);
@@ -357,12 +550,9 @@ export function createSettingsRouter(
       const body = demoSchema.parse(req.body);
       const updated = await store.update((current) => ({
         ...current,
-        brokers: {
-          ...current.brokers,
-          demo: {
-            enabled: body.enabled,
-            updatedAt: new Date().toISOString(),
-          },
+        demo: {
+          enabled: body.enabled,
+          updatedAt: new Date().toISOString(),
         },
         portfolioCache: undefined,
       }));
@@ -376,53 +566,13 @@ export function createSettingsRouter(
     }
   });
 
-  router.delete('/brokers/:broker', async (req, res, next) => {
-    try {
-      const broker = req.params.broker;
-      if (broker !== 'zerodha' && broker !== 'upstox' && broker !== 'demo') {
-        res.status(400).json({ error: `Unknown broker: ${broker}` });
-        return;
-      }
-      const updated = await store.update((current) => {
-        const nextBrokers = { ...current.brokers };
-        delete nextBrokers[broker];
-        return {
-          ...current,
-          brokers: nextBrokers,
-          portfolioCache: undefined,
-        };
-      });
-      res.json(buildMaskedSettings(updated));
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  router.post('/brokers/:broker/refresh', async (req, res, next) => {
-    try {
-      const broker = req.params.broker;
-      if (broker !== 'zerodha' && broker !== 'upstox') {
-        res.status(400).json({ error: `Token refresh not supported for ${broker}` });
-        return;
-      }
-      const result = await portfolioService.refreshBrokerToken(broker);
-      const fresh = await store.read();
-      res.json({
-        refreshedAt: result.refreshedAt,
-        settings: buildMaskedSettings(fresh),
-      });
-    } catch (err) {
-      next(err);
-    }
-  });
-
   router.put('/llm', async (req, res, next) => {
     try {
       const body = llmSchema.parse(req.body);
       const updated = await store.update((current) => {
         const apiKey = body.apiKey || current.llm?.apiKey || '';
         if (!apiKey) {
-          throw new Error('LLM API token is required.');
+          throw new HttpValidationError(400, 'LLM API token is required.');
         }
         return {
           ...current,
@@ -440,8 +590,8 @@ export function createSettingsRouter(
         res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid input' });
         return;
       }
-      if (err instanceof Error && err.message.includes('required')) {
-        res.status(400).json({ error: err.message });
+      if (err instanceof HttpValidationError) {
+        res.status(err.statusCode).json({ error: err.message });
         return;
       }
       next(err);

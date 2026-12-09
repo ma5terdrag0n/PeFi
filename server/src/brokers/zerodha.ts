@@ -73,10 +73,10 @@ export class ZerodhaAdapter implements BrokerAdapter<ZerodhaCredentials> {
     return kc.getLoginURL();
   }
 
-  async exchangeRequestToken(
-    credentials: ZerodhaCredentials,
+  async exchangeRequestToken<T extends ZerodhaCredentials>(
+    credentials: T,
     requestToken: string
-  ): Promise<ZerodhaCredentials> {
+  ): Promise<T> {
     if (!credentials.apiKey || !credentials.apiSecret) {
       throw new BrokerApiError(
         'zerodha',
@@ -113,6 +113,8 @@ export class ZerodhaAdapter implements BrokerAdapter<ZerodhaCredentials> {
       throw new BrokerApiError('zerodha', 'Zerodha API key and access token are required.');
     }
 
+    const accountId = credentials.id ?? 'zerodha';
+    const tag = credentials.tag ?? 'Default';
     const { kc, wasTokenExpired } = this.buildClient(credentials);
 
     let equityData: PortfolioHolding[];
@@ -149,7 +151,9 @@ export class ZerodhaAdapter implements BrokerAdapter<ZerodhaCredentials> {
         const returnsPct = invested > 0 ? (returns / invested) * 100 : 0;
 
         return {
+          accountId,
           broker: 'zerodha' as const,
+          tag,
           symbol: item.tradingsymbol,
           name: item.tradingsymbol,
           isin: item.isin,
@@ -178,7 +182,9 @@ export class ZerodhaAdapter implements BrokerAdapter<ZerodhaCredentials> {
         const returnsPct = invested > 0 ? (returns / invested) * 100 : 0;
 
         return {
+          accountId,
           broker: 'zerodha' as const,
+          tag,
           symbol: item.tradingsymbol || item.fund,
           name: item.fund,
           // In Kite MF holdings, tradingsymbol holds the scheme ISIN.
@@ -206,9 +212,9 @@ export class ZerodhaAdapter implements BrokerAdapter<ZerodhaCredentials> {
     );
   }
 
-  async refreshSession(
-    credentials: ZerodhaCredentials
-  ): Promise<RefreshResult<ZerodhaCredentials>> {
+  async refreshSession<T extends ZerodhaCredentials>(
+    credentials: T
+  ): Promise<RefreshResult<T>> {
     if (!credentials.apiKey || !credentials.apiSecret) {
       throw new BrokerApiError(
         'zerodha',

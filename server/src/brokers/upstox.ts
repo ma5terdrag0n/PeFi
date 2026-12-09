@@ -123,7 +123,7 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
 
   constructor(private readonly createClient: UpstoxClientFactory = defaultUpstoxFactory) {}
 
-  getLoginUrl(apiKey: string, redirectUri: string): string {
+  getLoginUrl(apiKey: string, redirectUri: string, state = 'upstox'): string {
     if (!apiKey.trim()) {
       throw new BrokerApiError('upstox', 'Upstox API Key is required to generate a login URL.');
     }
@@ -138,16 +138,16 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
       response_type: 'code',
       client_id: apiKey.trim(),
       redirect_uri: redirectUri.trim(),
-      state: 'upstox',
+      state,
     });
     return `${UPSTOX_AUTH_DIALOG_URL}?${params.toString()}`;
   }
 
-  async exchangeAuthCode(
-    credentials: UpstoxCredentials,
+  async exchangeAuthCode<T extends UpstoxCredentials>(
+    credentials: T,
     code: string,
     overrideRedirectUri?: string
-  ): Promise<UpstoxCredentials> {
+  ): Promise<T> {
     if (!credentials.apiKey || !credentials.apiSecret) {
       throw new BrokerApiError(
         'upstox',
@@ -204,6 +204,8 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
       throw new BrokerApiError('upstox', 'Upstox access token is required.');
     }
 
+    const accountId = credentials.id ?? 'upstox';
+    const tag = credentials.tag ?? 'Default';
     const client = this.createClient(credentials.accessToken);
 
     let equityResponse: UpstoxGetHoldingsResponse;
@@ -254,7 +256,9 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
         const returnsPct = invested > 0 ? (returns / invested) * 100 : 0;
 
         return {
+          accountId,
           broker: 'upstox' as const,
+          tag,
           symbol,
           name,
           isin: item.isin,
@@ -286,7 +290,9 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
         const symbol = isin || item.folio || name;
 
         return {
+          accountId,
           broker: 'upstox' as const,
+          tag,
           symbol,
           name,
           isin,
@@ -309,9 +315,9 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
     return Boolean(credentials.apiKey && credentials.apiSecret && credentials.authCode);
   }
 
-  async refreshSession(
-    credentials: UpstoxCredentials
-  ): Promise<RefreshResult<UpstoxCredentials>> {
+  async refreshSession<T extends UpstoxCredentials>(
+    credentials: T
+  ): Promise<RefreshResult<T>> {
     if (credentials.authCode) {
       const updatedCredentials = await this.exchangeAuthCode(credentials, credentials.authCode);
       return {

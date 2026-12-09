@@ -24,7 +24,7 @@ export interface LlmProvider {
 }
 
 export function buildPortfolioSystemPrompt(portfolio: PortfolioSnapshot): string {
-  const { summary, holdings, connectedBrokers, lastSyncedAt } = portfolio;
+  const { summary, holdings, connectedBrokers, connectedAccounts, lastSyncedAt } = portfolio;
 
   if (connectedBrokers.length === 0 || holdings.length === 0) {
     return [
@@ -34,15 +34,20 @@ export function buildPortfolioSystemPrompt(portfolio: PortfolioSnapshot): string
     ].join('\n');
   }
 
+  const accountLabels =
+    connectedAccounts.length > 0
+      ? connectedAccounts.map((a) => `${a.broker} (${a.tag})`).join(', ')
+      : connectedBrokers.join(', ');
+
   const holdingsLines = holdings.map((h) => {
     const brokerBreakdown = h.breakdown
       .map(
         (b) =>
-          `${b.broker}: qty=${b.quantity.toFixed(2)}, invested=₹${b.invested.toFixed(2)}, current=₹${b.current.toFixed(2)}`
+          `${b.broker} [${b.tag}]: qty=${b.quantity.toFixed(2)}, invested=₹${b.invested.toFixed(2)}, current=₹${b.current.toFixed(2)}`
       )
       .join(' | ');
 
-    return `- ${h.name} (${h.symbol}, ${h.assetType}, brokers: ${h.brokers.join('+')}): qty=${h.quantity.toFixed(2)}, avg=₹${h.averagePrice.toFixed(2)}, ltp=₹${h.lastPrice.toFixed(2)}, invested=₹${h.invested.toFixed(2)}, current=₹${h.current.toFixed(2)}, returns=₹${h.returns.toFixed(2)} (${h.returnsPct.toFixed(2)}%) [${brokerBreakdown}]`;
+    return `- ${h.name} (${h.symbol}, ${h.assetType}, accounts: ${h.breakdown.map((b) => `${b.broker}/${b.tag}`).join('+')}): qty=${h.quantity.toFixed(2)}, avg=₹${h.averagePrice.toFixed(2)}, ltp=₹${h.lastPrice.toFixed(2)}, invested=₹${h.invested.toFixed(2)}, current=₹${h.current.toFixed(2)}, returns=₹${h.returns.toFixed(2)} (${h.returnsPct.toFixed(2)}%) [${brokerBreakdown}]`;
   });
 
   return [
@@ -52,7 +57,7 @@ export function buildPortfolioSystemPrompt(portfolio: PortfolioSnapshot): string
     'If the user asks for investment advice, provide objective portfolio observations (concentration, diversification, gainers/losers, asset allocation) and remind them that you are an analytical assistant, not a SEBI-registered financial advisor.',
     '',
     '=== AGGREGATED PORTFOLIO SUMMARY ===',
-    `Connected Sources: ${connectedBrokers.join(', ')}`,
+    `Connected Accounts: ${accountLabels}`,
     `Last Synced: ${lastSyncedAt ?? 'unknown'}`,
     `Total Holdings: ${summary.holdingsCount}`,
     `Total Invested: ₹${summary.totalInvested.toFixed(2)}`,

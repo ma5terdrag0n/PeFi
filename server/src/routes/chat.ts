@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { getLlmProvider } from '../llm/registry.js';
 import { buildPortfolioSystemPrompt } from '../llm/types.js';
-import { PortfolioService } from '../services/portfolioService.js';
+import { PortfolioService, filterPortfolioByTags } from '../services/portfolioService.js';
 import { EncryptedStore } from '../storage/encryptedStore.js';
 
 const chatRequestSchema = z.object({
@@ -16,6 +16,7 @@ const chatRequestSchema = z.object({
     )
     .max(30)
     .default([]),
+  selectedTags: z.array(z.string().trim()).optional(),
 });
 
 export function createChatRouter(
@@ -39,7 +40,7 @@ export function createChatRouter(
 
   router.post('/', async (req, res, next) => {
     try {
-      const { message, history } = chatRequestSchema.parse(req.body);
+      const { message, history, selectedTags } = chatRequestSchema.parse(req.body);
       const data = await store.read();
 
       if (!data.llm?.apiKey) {
@@ -49,7 +50,8 @@ export function createChatRouter(
         return;
       }
 
-      const portfolio = await portfolioService.getPortfolio();
+      const fullPortfolio = await portfolioService.getPortfolio();
+      const portfolio = filterPortfolioByTags(fullPortfolio, selectedTags);
       const systemPrompt = buildPortfolioSystemPrompt(portfolio);
       const provider = getLlmProvider(data.llm.provider);
 

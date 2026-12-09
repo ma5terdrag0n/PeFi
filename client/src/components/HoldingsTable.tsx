@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
 import type { AggregatedHolding } from '../types';
 import { brokerLabel, formatINR, formatPct, formatSignedINR } from '../utils/format';
 
@@ -8,23 +8,51 @@ interface HoldingsTableProps {
 }
 
 type AssetFilter = 'ALL' | 'STOCK' | 'MUTUAL_FUND';
+type SortColumn = 'invested' | 'current' | 'returns';
+type SortDirection = 'asc' | 'desc';
 
 export function HoldingsTable({ holdings }: HoldingsTableProps) {
   const [filter, setFilter] = useState<AssetFilter>('ALL');
   const [query, setQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortColumn>('current');
+  const [sortDir, setSortDir] = useState<SortDirection>('desc');
 
-  const filtered = useMemo(() => {
+  function handleSort(column: SortColumn) {
+    if (sortBy === column) {
+      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
+    } else {
+      setSortBy(column);
+      setSortDir('desc');
+    }
+  }
+
+  const filteredAndSorted = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return holdings.filter((item) => {
+    const filtered = holdings.filter((item) => {
       if (filter !== 'ALL' && item.assetType !== filter) return false;
       if (!q) return true;
       return (
         item.name.toLowerCase().includes(q) ||
         item.symbol.toLowerCase().includes(q) ||
-        item.brokers.some((b) => b.toLowerCase().includes(q))
+        item.brokers.some((b) => b.toLowerCase().includes(q)) ||
+        item.tags.some((t) => t.toLowerCase().includes(q))
       );
     });
-  }, [holdings, filter, query]);
+
+    const factor = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => (a[sortBy] - b[sortBy]) * factor);
+  }, [holdings, filter, query, sortBy, sortDir]);
+
+  function renderSortIcon(column: SortColumn) {
+    if (sortBy !== column) {
+      return <ArrowUpDown className="h-3.5 w-3.5 opacity-45" />;
+    }
+    return sortDir === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+    );
+  }
 
   return (
     <section className="flex flex-col rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none">
@@ -32,8 +60,8 @@ export function HoldingsTable({ holdings }: HoldingsTableProps) {
         <div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">Investments</h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Showing {filtered.length} of {holdings.length} holdings
-            {filtered.length > 10 ? ' — scroll to view more' : ''}
+            Showing {filteredAndSorted.length} of {holdings.length} holdings
+            {filteredAndSorted.length > 10 ? ' — scroll to view more' : ''}
           </p>
         </div>
 
@@ -62,7 +90,7 @@ export function HoldingsTable({ holdings }: HoldingsTableProps) {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter symbol or fund..."
+              placeholder="Filter symbol, fund, tag..."
               className="w-48 rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500/50 focus:outline-none dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200 dark:placeholder-slate-500"
             />
           </div>
@@ -75,20 +103,50 @@ export function HoldingsTable({ holdings }: HoldingsTableProps) {
           <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-xs uppercase tracking-wider text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400">
             <tr>
               <th className="h-11 px-5 font-medium">Stock / Mutual Fund</th>
-              <th className="h-11 px-4 text-right font-medium">Invested</th>
-              <th className="h-11 px-4 text-right font-medium">Current</th>
-              <th className="h-11 px-5 text-right font-medium">Returns</th>
+              <th className="h-11 px-4 text-right font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSort('invested')}
+                  className="inline-flex items-center justify-end gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
+                  aria-label="Sort by Invested"
+                >
+                  <span>Invested</span>
+                  {renderSortIcon('invested')}
+                </button>
+              </th>
+              <th className="h-11 px-4 text-right font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSort('current')}
+                  className="inline-flex items-center justify-end gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
+                  aria-label="Sort by Current"
+                >
+                  <span>Current</span>
+                  {renderSortIcon('current')}
+                </button>
+              </th>
+              <th className="h-11 px-5 text-right font-medium">
+                <button
+                  type="button"
+                  onClick={() => handleSort('returns')}
+                  className="inline-flex items-center justify-end gap-1 uppercase transition-colors hover:text-slate-900 dark:hover:text-white"
+                  aria-label="Sort by Returns"
+                >
+                  <span>Returns</span>
+                  {renderSortIcon('returns')}
+                </button>
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/60">
-            {filtered.length === 0 ? (
+            {filteredAndSorted.length === 0 ? (
               <tr>
                 <td colSpan={4} className="px-5 py-10 text-center text-sm text-slate-500 dark:text-slate-400">
                   No holdings match your current filter.
                 </td>
               </tr>
             ) : (
-              filtered.map((item) => {
+              filteredAndSorted.map((item) => {
                 const isGain = item.returns >= 0;
                 return (
                   <tr
@@ -109,12 +167,12 @@ export function HoldingsTable({ holdings }: HoldingsTableProps) {
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                               {item.assetType === 'MUTUAL_FUND' ? 'Mutual Fund' : 'Equity'}
                             </span>
-                            {item.brokers.map((b) => (
+                            {item.breakdown.map((b) => (
                               <span
-                                key={b}
+                                key={b.accountId}
                                 className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300"
                               >
-                                {brokerLabel(b)}
+                                {brokerLabel(b.broker)} • {b.tag}
                               </span>
                             ))}
                             <span className="text-slate-400 dark:text-slate-500">

@@ -11,8 +11,13 @@ import { createApp } from '../src/app.js';
 import { BrokerTokenExpiredError } from '../src/brokers/types.js';
 import { UpstoxAdapter } from '../src/brokers/upstox.js';
 import { ZerodhaAdapter } from '../src/brokers/zerodha.js';
-import { PortfolioService, aggregateHoldings } from '../src/services/portfolioService.js';
+import {
+  PortfolioService,
+  aggregateHoldings,
+  filterPortfolioByTags,
+} from '../src/services/portfolioService.js';
 import { EncryptedStore } from '../src/storage/encryptedStore.js';
+import type { MaskedSettingsResponse, PortfolioSnapshot } from '../src/types/index.js';
 
 async function createTempDir(): Promise<string> {
   return fs.mkdtemp(path.join(os.tmpdir(), 'pefi-test-'));
@@ -74,13 +79,15 @@ describe('EncryptedStore', () => {
     }
   });
 
-  it('encrypts secrets on disk and round-trips cleanly', async () => {
+  it('encrypts secrets on disk and round-trips v2 accounts + migrates v1 brokers', async () => {
     const dir = await createTempDir();
     dirs.push(dir);
     const store = new EncryptedStore(dir);
 
-    await store.update((cur) => ({
-      ...cur,
+    // Simulate legacy v1 persisted data
+    await store.write({
+      version: 1,
+      brokerAccounts: [],
       brokers: {
         zerodha: {
           enabled: true,
@@ -95,23 +102,29 @@ describe('EncryptedStore', () => {
         model: 'gemini-2.5-flash',
         updatedAt: new Date().toISOString(),
       },
-    }));
+    });
 
     const rawDisk = await fs.readFile(path.join(dir, 'store.enc.json'), 'utf8');
     assert.equal(rawDisk.includes('super_secret_kite_token'), false);
     assert.equal(rawDisk.includes('AIzaSySecretTestKey123'), false);
 
     const loaded = await store.read();
-    assert.equal(loaded.brokers.zerodha?.accessToken, 'super_secret_kite_token');
+    assert.equal(loaded.version, 2);
+    assert.equal(loaded.brokerAccounts.length, 1);
+    assert.equal(loaded.brokerAccounts[0].broker, 'zerodha');
+    assert.equal(loaded.brokerAccounts[0].tag, 'Default');
+    assert.equal(loaded.brokerAccounts[0].accessToken, 'super_secret_kite_token');
     assert.equal(loaded.llm?.apiKey, 'AIzaSySecretTestKey123');
   });
 });
 
-describe('aggregateHoldings', () => {
-  it('merges identical ISIN holdings across Zerodha and Upstox', () => {
+describe('aggregateHoldings & filterPortfolioByTags', () => {
+  it('merges identical ISIN holdings across multiple tagged accounts and filters by tags', () => {
     const merged = aggregateHoldings([
       {
+        accountId: 'z-personal',
         broker: 'zerodha',
+        tag: 'Personal',
         symbol: 'RELIANCE',
         name: 'RELIANCE',
         isin: 'INE002A01018',
@@ -125,7 +138,25 @@ describe('aggregateHoldings', () => {
         returnsPct: 25,
       },
       {
+        accountId: 'z-dad',
+        broker: 'zerodha',
+        tag: 'Dad',
+        symbol: 'RELIANCE',
+        name: 'Reliance Industries Ltd',
+        isin: 'INE002A01018',
+        assetType: 'STOCK',
+        quantity: 4,
+        averagePrice: 2100,
+        lastPrice: 2500,
+        invested: 8400,
+        current: 10000,
+        returns: 1600,
+        returnsPct: 19.05,
+      },
+      {
+        accountId: 'u-personal',
         broker: 'upstox',
+        tag: 'Personal',
         symbol: 'RELIANCE',
         name: 'Reliance Industries Ltd',
         isin: 'INE002A01018',
@@ -143,11 +174,45 @@ describe('aggregateHoldings', () => {
     assert.equal(merged.length, 1);
     assert.equal(merged[0].name, 'Reliance Industries Ltd');
     assert.deepEqual(merged[0].brokers, ['zerodha', 'upstox']);
-    assert.equal(merged[0].quantity, 15);
-    assert.equal(merged[0].invested, 31000);
-    assert.equal(merged[0].current, 37500);
-    assert.equal(merged[0].returns, 6500);
-    assert.equal(merged[0].breakdown.length, 2);
+    assert.deepEqual(merged[0].tags, ['Personal', 'Dad']);
+    assert.equal(merged[0].quantity, 19);
+    assert.equal(merged[0].invested, 39400);
+    assert.equal(merged[0].current, 47500);
+    assert.equal(merged[0].returns, 8100);
+    assert.equal(merged[0].breakdown.length, 3);
+
+    const fullSnapshot: PortfolioSnapshot = {
+      connectedBrokers: ['zerodha', 'upstox'],
+      connectedAccounts: [
+        { id: 'z-personal', broker: 'zerodha', tag: 'Personal' },
+        { id: 'z-dad', broker: 'zerodha', tag: 'Dad' },
+        { id: 'u-personal', broker: 'upstox', tag: 'Personal' },
+      ],
+      availableTags: ['Personal', 'Dad'],
+      summary: {
+        totalValue: 47500,
+        totalInvested: 39400,
+        totalReturns: 8100,
+        totalReturnsPct: (8100 / 39400) * 100,
+        holdingsCount: 1,
+      },
+      holdings: merged,
+      brokerStatuses: [],
+    };
+
+    const personalOnly = filterPortfolioByTags(fullSnapshot, ['Personal']);
+    assert.equal(personalOnly.holdings.length, 1);
+    assert.equal(personalOnly.holdings[0].quantity, 15);
+    assert.equal(personalOnly.holdings[0].invested, 31000);
+    assert.equal(personalOnly.holdings[0].current, 37500);
+    assert.equal(personalOnly.summary.totalValue, 37500);
+    assert.equal(personalOnly.summary.totalInvested, 31000);
+
+    const dadOnly = filterPortfolioByTags(fullSnapshot, ['Dad']);
+    assert.equal(dadOnly.holdings.length, 1);
+    assert.equal(dadOnly.holdings[0].quantity, 4);
+    assert.equal(dadOnly.summary.totalValue, 10000);
+    assert.equal(dadOnly.summary.totalInvested, 8400);
   });
 });
 
@@ -162,7 +227,7 @@ describe('PeFi API routes', () => {
     }
   });
 
-  it('returns empty connectedBrokers initially and masks saved secrets', async () => {
+  it('supports multiple accounts per broker with unique tags per broker and secret masking', async () => {
     const dir = await createTempDir();
     dirs.push(dir);
     const { app } = createApp({ store: new EncryptedStore(dir) });
@@ -176,30 +241,97 @@ describe('PeFi API routes', () => {
     assert.deepEqual(initialPortfolio.body.connectedBrokers, []);
     assert.equal(initialPortfolio.body.holdings.length, 0);
 
-    const saved = await invokeApp<{
-      brokers: {
-        zerodha: {
-          connected: boolean;
-          apiKeyMasked?: string;
-          accessTokenMasked?: string;
-        };
-      };
+    // Add 1st Zerodha account ("Personal")
+    const z1 = await invokeApp<{
+      account: { id: string; broker: string; tag: string; connected: boolean; apiKeyMasked?: string; accessTokenMasked?: string };
+      settings: MaskedSettingsResponse;
     }>(app, {
-      method: 'PUT',
-      path: '/api/settings/brokers/zerodha',
+      method: 'POST',
+      path: '/api/settings/accounts',
       body: {
+        broker: 'zerodha',
+        tag: 'Personal',
         apiKey: 'my_kite_api_key_99',
         accessToken: 'my_kite_access_token_88',
       },
     });
+    assert.equal(z1.status, 201);
+    assert.equal(z1.body.account.connected, true);
+    assert.equal(z1.body.account.tag, 'Personal');
+    assert.equal(z1.body.account.apiKeyMasked?.includes('my_kite_api_key_99'), false);
+    assert.equal(z1.body.account.accessTokenMasked?.includes('my_kite_access_token_88'), false);
 
-    assert.equal(saved.status, 200);
-    assert.equal(saved.body.brokers.zerodha.connected, true);
-    assert.equal(saved.body.brokers.zerodha.apiKeyMasked?.includes('my_kite_api_key_99'), false);
-    assert.equal(
-      saved.body.brokers.zerodha.accessTokenMasked?.includes('my_kite_access_token_88'),
-      false
-    );
+    // Add 2nd Zerodha account ("Dad") -> allowed
+    const z2 = await invokeApp<{
+      account: { id: string; tag: string };
+      settings: MaskedSettingsResponse;
+    }>(app, {
+      method: 'POST',
+      path: '/api/settings/accounts',
+      body: {
+        broker: 'zerodha',
+        tag: 'Dad',
+        apiKey: 'dad_kite_api_key_11',
+        accessToken: 'dad_kite_access_token_22',
+      },
+    });
+    assert.equal(z2.status, 201);
+    assert.equal(z2.body.settings.accounts.length, 2);
+
+    // Duplicate Zerodha tag (case-insensitive) -> rejected with 409
+    const dupZerodha = await invokeApp<{ error: string }>(app, {
+      method: 'POST',
+      path: '/api/settings/accounts',
+      body: {
+        broker: 'zerodha',
+        tag: 'personal',
+        apiKey: 'another_key',
+        accessToken: 'another_token',
+      },
+    });
+    assert.equal(dupZerodha.status, 409);
+    assert.ok(dupZerodha.body.error.includes('unique per broker'));
+
+    // Same tag "Personal" on Upstox -> allowed because uniqueness is per broker
+    const u1 = await invokeApp<{
+      account: { id: string; broker: string; tag: string; connected: boolean };
+      settings: MaskedSettingsResponse;
+    }>(app, {
+      method: 'POST',
+      path: '/api/settings/accounts',
+      body: {
+        broker: 'upstox',
+        tag: 'Personal',
+        accessToken: 'upstox_access_token_personal',
+      },
+    });
+    assert.equal(u1.status, 201);
+    assert.equal(u1.body.account.connected, true);
+    assert.equal(u1.body.settings.accounts.length, 3);
+
+    // Edit Dad's account token while keeping existing API key when omitted
+    const updatedZ2 = await invokeApp<{
+      account: { id: string; tag: string; hasApiKey: boolean; connected: boolean };
+    }>(app, {
+      method: 'PUT',
+      path: `/api/settings/accounts/${z2.body.account.id}`,
+      body: {
+        tag: 'Dad Zerodha',
+        accessToken: 'dad_rotated_token_33',
+      },
+    });
+    assert.equal(updatedZ2.status, 200);
+    assert.equal(updatedZ2.body.account.tag, 'Dad Zerodha');
+    assert.equal(updatedZ2.body.account.hasApiKey, true);
+    assert.equal(updatedZ2.body.account.connected, true);
+
+    // Delete Upstox account
+    const afterDelete = await invokeApp<MaskedSettingsResponse>(app, {
+      method: 'DELETE',
+      path: `/api/settings/accounts/${u1.body.account.id}`,
+    });
+    assert.equal(afterDelete.status, 200);
+    assert.equal(afterDelete.body.accounts.length, 2);
   });
 
   it('syncs Demo portfolio and invokes Gemini via backend chat endpoint', async () => {
@@ -216,6 +348,7 @@ describe('PeFi API routes', () => {
 
     const synced = await invokeApp<{
       connectedBrokers: string[];
+      availableTags: string[];
       holdings: unknown[];
       summary: { totalValue: number; totalInvested: number };
     }>(app, {
@@ -225,6 +358,7 @@ describe('PeFi API routes', () => {
 
     assert.equal(synced.status, 200);
     assert.deepEqual(synced.body.connectedBrokers, ['demo']);
+    assert.deepEqual(synced.body.availableTags, ['Demo']);
     // 18 raw sample entries merge RELIANCE & HDFCBANK into 16 unique aggregated holdings
     assert.equal(synced.body.holdings.length, 16);
     assert.ok(synced.body.summary.totalValue > 0);
@@ -387,7 +521,7 @@ describe('ZerodhaAdapter with kiteconnect', () => {
     assert.equal(refreshed.updatedCredentials.accessToken, 'fresh_access_token');
     assert.equal(refreshed.updatedCredentials.refreshToken, 'fresh_refresh_token');
 
-    // Also verify login-url and callback endpoints exchange request_token -> access_token
+    // Verify per-account login-url and callback endpoints exchange request_token -> access_token
     const dir = await createTempDir();
     try {
       const store = new EncryptedStore(dir);
@@ -395,37 +529,34 @@ describe('ZerodhaAdapter with kiteconnect', () => {
       const { app } = createApp({ store, portfolioService });
 
       const saveRes = await invokeApp<{
-        brokers: { zerodha: { connected: boolean; hasApiKey: boolean; hasApiSecret: boolean } };
+        account: { id: string; connected: boolean; hasApiKey: boolean; hasApiSecret: boolean };
       }>(app, {
-        method: 'PUT',
-        path: '/api/settings/brokers/zerodha',
-        body: { apiKey: 'kite_key', apiSecret: 'api_sec' },
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: { broker: 'zerodha', tag: 'Personal', apiKey: 'kite_key', apiSecret: 'api_sec' },
       });
-      assert.equal(saveRes.status, 200);
-      assert.equal(saveRes.body.brokers.zerodha.connected, false);
-      assert.equal(saveRes.body.brokers.zerodha.hasApiKey, true);
-      assert.equal(saveRes.body.brokers.zerodha.hasApiSecret, true);
+      assert.equal(saveRes.status, 201);
+      assert.equal(saveRes.body.account.connected, false);
+      assert.equal(saveRes.body.account.hasApiKey, true);
+      assert.equal(saveRes.body.account.hasApiSecret, true);
 
+      const accountId = saveRes.body.account.id;
       const urlRes = await invokeApp<{ loginUrl: string }>(app, {
         method: 'GET',
-        path: '/api/settings/brokers/zerodha/login-url',
+        path: `/api/settings/accounts/${accountId}/login-url`,
       });
       assert.equal(urlRes.status, 200);
       assert.equal(urlRes.body.loginUrl, 'https://kite.trade/connect/login?v=3&api_key=kite_key');
 
-      const cbRes = await invokeApp<{
-        brokers: {
-          zerodha: { connected: boolean; userId?: string; userName?: string };
-        };
-      }>(app, {
+      const cbRes = await invokeApp<MaskedSettingsResponse>(app, {
         method: 'POST',
-        path: '/api/settings/brokers/zerodha/callback',
+        path: `/api/settings/accounts/${accountId}/callback`,
         body: { requestToken: 'req_tok_123' },
       });
       assert.equal(cbRes.status, 200);
-      assert.equal(cbRes.body.brokers.zerodha.connected, true);
-      assert.equal(cbRes.body.brokers.zerodha.userId, 'AB1234');
-      assert.equal(cbRes.body.brokers.zerodha.userName, 'Test Trader');
+      assert.equal(cbRes.body.accounts[0].connected, true);
+      assert.equal(cbRes.body.accounts[0].userId, 'AB1234');
+      assert.equal(cbRes.body.accounts[0].userName, 'Test Trader');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -524,39 +655,41 @@ describe('UpstoxAdapter with upstox-js-sdk', () => {
       const { app } = createApp({ store, portfolioService });
 
       const saveRes = await invokeApp<{
-        brokers: { upstox: { connected: boolean; hasApiKey: boolean; hasApiSecret: boolean } };
+        account: { id: string; connected: boolean; hasApiKey: boolean; hasApiSecret: boolean };
       }>(app, {
-        method: 'PUT',
-        path: '/api/settings/brokers/upstox',
+        method: 'POST',
+        path: '/api/settings/accounts',
         body: {
+          broker: 'upstox',
+          tag: 'Personal',
           apiKey: 'upstox_key',
           apiSecret: 'upstox_secret',
           redirectUri: 'http://localhost:5173/settings',
         },
       });
-      assert.equal(saveRes.status, 200);
-      assert.equal(saveRes.body.brokers.upstox.connected, false);
-      assert.equal(saveRes.body.brokers.upstox.hasApiKey, true);
-      assert.equal(saveRes.body.brokers.upstox.hasApiSecret, true);
+      assert.equal(saveRes.status, 201);
+      assert.equal(saveRes.body.account.connected, false);
+      assert.equal(saveRes.body.account.hasApiKey, true);
+      assert.equal(saveRes.body.account.hasApiSecret, true);
 
+      const accountId = saveRes.body.account.id;
       const urlRes = await invokeApp<{ loginUrl: string }>(app, {
         method: 'GET',
-        path: '/api/settings/brokers/upstox/login-url',
+        path: `/api/settings/accounts/${accountId}/login-url`,
       });
       assert.equal(urlRes.status, 200);
       assert.ok(urlRes.body.loginUrl.includes('client_id=upstox_key'));
+      assert.ok(urlRes.body.loginUrl.includes(encodeURIComponent(`upstox:${accountId}`)));
 
-      const cbRes = await invokeApp<{
-        brokers: { upstox: { connected: boolean; userId?: string; userName?: string } };
-      }>(app, {
+      const cbRes = await invokeApp<MaskedSettingsResponse>(app, {
         method: 'POST',
-        path: '/api/settings/brokers/upstox/callback',
+        path: `/api/settings/accounts/${accountId}/callback`,
         body: { code: 'upstox_auth_code_123' },
       });
       assert.equal(cbRes.status, 200);
-      assert.equal(cbRes.body.brokers.upstox.connected, true);
-      assert.equal(cbRes.body.brokers.upstox.userId, 'UP1234');
-      assert.equal(cbRes.body.brokers.upstox.userName, 'Upstox Trader');
+      assert.equal(cbRes.body.accounts[0].connected, true);
+      assert.equal(cbRes.body.accounts[0].userId, 'UP1234');
+      assert.equal(cbRes.body.accounts[0].userName, 'Upstox Trader');
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

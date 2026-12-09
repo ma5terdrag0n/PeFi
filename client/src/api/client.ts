@@ -1,6 +1,8 @@
 import type {
   ChatMessage,
+  ConnectableBrokerId,
   LlmProviderId,
+  MaskedBrokerAccount,
   MaskedSettingsResponse,
   PortfolioSnapshot,
 } from '../types';
@@ -23,6 +25,19 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return data;
 }
 
+export interface BrokerAccountPayload {
+  broker?: ConnectableBrokerId;
+  tag?: string;
+  enabled?: boolean;
+  apiKey?: string;
+  apiSecret?: string;
+  accessToken?: string;
+  refreshToken?: string;
+  requestToken?: string;
+  redirectUri?: string;
+  authCode?: string;
+}
+
 export const api = {
   getPortfolio(): Promise<PortfolioSnapshot> {
     return request<PortfolioSnapshot>('/api/portfolio');
@@ -36,60 +51,58 @@ export const api = {
     return request<MaskedSettingsResponse>('/api/settings');
   },
 
-  saveZerodha(payload: {
-    apiKey?: string;
-    apiSecret?: string;
-    accessToken?: string;
-    refreshToken?: string;
+  createAccount(
+    payload: BrokerAccountPayload & { broker: ConnectableBrokerId; tag: string }
+  ): Promise<{ account: MaskedBrokerAccount; settings: MaskedSettingsResponse }> {
+    return request('/api/settings/accounts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateAccount(
+    accountId: string,
+    payload: BrokerAccountPayload
+  ): Promise<{ account: MaskedBrokerAccount; settings: MaskedSettingsResponse }> {
+    return request(`/api/settings/accounts/${encodeURIComponent(accountId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deleteAccount(accountId: string): Promise<MaskedSettingsResponse> {
+    return request<MaskedSettingsResponse>(
+      `/api/settings/accounts/${encodeURIComponent(accountId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  getAccountLoginUrl(accountId: string, redirectUri?: string): Promise<{ loginUrl: string }> {
+    const query = redirectUri ? `?redirectUri=${encodeURIComponent(redirectUri)}` : '';
+    return request<{ loginUrl: string }>(
+      `/api/settings/accounts/${encodeURIComponent(accountId)}/login-url${query}`
+    );
+  },
+
+  completeOAuthCallback(payload: {
+    broker: ConnectableBrokerId;
+    accountId?: string;
+    state?: string;
     requestToken?: string;
-    enabled?: boolean;
-  }): Promise<MaskedSettingsResponse> {
-    return request<MaskedSettingsResponse>('/api/settings/brokers/zerodha', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
-  },
-
-  getZerodhaLoginUrl(): Promise<{ loginUrl: string }> {
-    return request<{ loginUrl: string }>('/api/settings/brokers/zerodha/login-url');
-  },
-
-  completeZerodhaCallback(requestToken: string): Promise<MaskedSettingsResponse> {
-    return request<MaskedSettingsResponse>('/api/settings/brokers/zerodha/callback', {
-      method: 'POST',
-      body: JSON.stringify({ requestToken }),
-    });
-  },
-
-  saveUpstox(payload: {
-    accessToken?: string;
-    apiKey?: string;
-    apiSecret?: string;
+    code?: string;
     redirectUri?: string;
-    refreshToken?: string;
-    authCode?: string;
-    enabled?: boolean;
-  }): Promise<MaskedSettingsResponse> {
-    return request<MaskedSettingsResponse>('/api/settings/brokers/upstox', {
-      method: 'PUT',
+  }): Promise<{ account: MaskedBrokerAccount; settings: MaskedSettingsResponse }> {
+    return request('/api/settings/oauth/complete', {
+      method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  getUpstoxLoginUrl(redirectUri?: string): Promise<{ loginUrl: string }> {
-    const query = redirectUri
-      ? `?redirectUri=${encodeURIComponent(redirectUri)}`
-      : '';
-    return request<{ loginUrl: string }>(`/api/settings/brokers/upstox/login-url${query}`);
-  },
-
-  completeUpstoxCallback(
-    code: string,
-    redirectUri?: string
-  ): Promise<MaskedSettingsResponse> {
-    return request<MaskedSettingsResponse>('/api/settings/brokers/upstox/callback', {
+  refreshAccountToken(
+    accountId: string
+  ): Promise<{ refreshedAt: string; settings: MaskedSettingsResponse }> {
+    return request(`/api/settings/accounts/${encodeURIComponent(accountId)}/refresh`, {
       method: 'POST',
-      body: JSON.stringify({ code, redirectUri }),
     });
   },
 
@@ -97,20 +110,6 @@ export const api = {
     return request<MaskedSettingsResponse>('/api/settings/brokers/demo', {
       method: 'PUT',
       body: JSON.stringify({ enabled }),
-    });
-  },
-
-  disconnectBroker(broker: 'zerodha' | 'upstox' | 'demo'): Promise<MaskedSettingsResponse> {
-    return request<MaskedSettingsResponse>(`/api/settings/brokers/${broker}`, {
-      method: 'DELETE',
-    });
-  },
-
-  refreshBrokerToken(
-    broker: 'zerodha' | 'upstox'
-  ): Promise<{ refreshedAt: string; settings: MaskedSettingsResponse }> {
-    return request(`/api/settings/brokers/${broker}/refresh`, {
-      method: 'POST',
     });
   },
 
@@ -143,6 +142,7 @@ export const api = {
   sendChatMessage(payload: {
     message: string;
     history: ChatMessage[];
+    selectedTags?: string[];
   }): Promise<{ reply: string; provider: LlmProviderId; model: string }> {
     return request('/api/chat', {
       method: 'POST',

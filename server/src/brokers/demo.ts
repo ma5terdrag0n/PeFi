@@ -17,7 +17,9 @@ function makeHolding(
   const returnsPct = invested > 0 ? (returns / invested) * 100 : 0;
 
   return {
+    accountId: `demo-${broker}`,
     broker,
+    tag: 'Demo',
     symbol,
     name,
     isin,

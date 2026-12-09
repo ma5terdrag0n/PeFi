@@ -13,9 +13,10 @@ const STARTER_PROMPTS = [
 
 interface PortfolioChatPaneProps {
   hasPortfolioData: boolean;
+  selectedTags?: string[];
 }
 
-export function PortfolioChatPane({ hasPortfolioData }: PortfolioChatPaneProps) {
+export function PortfolioChatPane({ hasPortfolioData, selectedTags }: PortfolioChatPaneProps) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -55,6 +56,7 @@ export function PortfolioChatPane({ hasPortfolioData }: PortfolioChatPaneProps) 
       const response = await api.sendChatMessage({
         message: trimmed,
         history: nextHistory,
+        selectedTags,
       });
       setMessages((prev) => [...prev, { role: 'assistant', content: response.reply }]);
     } catch (err) {

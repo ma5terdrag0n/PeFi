@@ -32,6 +32,11 @@ import {
   formatTimestamp,
   MASKED_AMOUNT,
 } from '../utils/format';
+import {
+  loadCachedSelectedTags,
+  resolveSelectedTags,
+  saveCachedSelectedTags,
+} from '../utils/tagSelection';
 
 const HIDE_AMOUNTS_STORAGE_KEY = 'pefi-hide-amounts';
 
@@ -136,7 +141,9 @@ function aggregateFilteredView(
 
 export function PortfolioPage() {
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
-  const [selectedTags, setSelectedTags] = useState<string[]>([]);
+  const [selectedTags, setSelectedTags] = useState<string[]>(
+    () => loadCachedSelectedTags() ?? []
+  );
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [enablingDemo, setEnablingDemo] = useState(false);
@@ -153,16 +160,14 @@ export function PortfolioPage() {
     }
   }, [hideAmounts]);
 
+  useEffect(() => {
+    if (!snapshot || (snapshot.availableTags ?? []).length === 0) return;
+    saveCachedSelectedTags(selectedTags);
+  }, [selectedTags, snapshot]);
+
   const syncAvailableTags = useCallback((nextSnapshot: PortfolioSnapshot, resetAll = false) => {
     const tags = nextSnapshot.availableTags ?? [];
-    setSelectedTags((prev) => {
-      if (resetAll || prev.length === 0) {
-        return tags;
-      }
-      const prevSet = new Set(prev);
-      const kept = tags.filter((t) => prevSet.has(t));
-      return kept.length > 0 ? kept : tags;
-    });
+    setSelectedTags((prev) => resolveSelectedTags(tags, prev, resetAll));
   }, []);
 
   const loadPortfolio = useCallback(async () => {
@@ -170,7 +175,7 @@ export function PortfolioPage() {
     try {
       const data = await api.getPortfolio();
       setSnapshot(data);
-      syncAvailableTags(data, true);
+      syncAvailableTags(data, false);
     } catch (err) {
       setError((err as Error).message);
     } finally {

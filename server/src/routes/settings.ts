@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { normalizeTotpSecret } from '../brokers/totp.js';
+import { BrokerTokenExpiredError } from '../brokers/types.js';
 import { getLlmProvider, listLlmProviders } from '../llm/registry.js';
 import { PortfolioService } from '../services/portfolioService.js';
 import { EncryptedStore, maskSecret } from '../storage/encryptedStore.js';
@@ -374,6 +375,9 @@ export function createSettingsRouter(
           refreshToken,
           requestToken,
           updatedAt: now,
+          ...(body.accessToken
+            ? { lastLoginError: undefined, lastLoginErrorAt: undefined }
+            : {}),
         };
       } else {
         const removeTotp = body.removeTotpSecret === true;
@@ -406,6 +410,9 @@ export function createSettingsRouter(
           refreshToken,
           authCode,
           updatedAt: now,
+          ...(body.accessToken
+            ? { lastLoginError: undefined, lastLoginErrorAt: undefined }
+            : {}),
         };
 
         const totpInputsChanged =
@@ -418,8 +425,16 @@ export function createSettingsRouter(
           (!creds.accessToken || totpInputsChanged);
 
         if (shouldTotpLogin) {
-          candidate = await portfolioService.loginUpstoxWithTotp(candidate);
-          candidate.enabled = body.enabled ?? existing.enabled;
+          try {
+            candidate = await portfolioService.loginUpstoxWithTotp(candidate);
+            candidate.enabled = body.enabled ?? existing.enabled;
+            candidate.lastLoginError = undefined;
+            candidate.lastLoginErrorAt = undefined;
+          } catch (loginErr) {
+            const msg = loginErr instanceof Error ? loginErr.message : 'Upstox TOTP login failed.';
+            await portfolioService.recordAccountLoginFailure(accountId, msg);
+            throw loginErr;
+          }
         }
 
         updatedAccount = candidate;
@@ -437,18 +452,38 @@ export function createSettingsRouter(
       });
 
       if (updatedAccount.broker === 'zerodha' && body.requestToken) {
-        await portfolioService.completeAccountLogin(accountId, {
-          requestToken: body.requestToken,
-        });
+        try {
+          await portfolioService.completeAccountLogin(accountId, {
+            requestToken: body.requestToken,
+          });
+        } catch (loginErr) {
+          const msg = loginErr instanceof Error ? loginErr.message : 'Zerodha login failed.';
+          await portfolioService.recordAccountLoginFailure(
+            accountId,
+            msg,
+            loginErr instanceof BrokerTokenExpiredError
+          );
+          throw loginErr;
+        }
       } else if (
         updatedAccount.broker === 'upstox' &&
         body.authCode &&
         !(updatedAccount.totpSecret && updatedAccount.pin)
       ) {
-        await portfolioService.completeAccountLogin(accountId, {
-          code: body.authCode,
-          redirectUri: body.redirectUri,
-        });
+        try {
+          await portfolioService.completeAccountLogin(accountId, {
+            code: body.authCode,
+            redirectUri: body.redirectUri,
+          });
+        } catch (loginErr) {
+          const msg = loginErr instanceof Error ? loginErr.message : 'Upstox login failed.';
+          await portfolioService.recordAccountLoginFailure(
+            accountId,
+            msg,
+            loginErr instanceof BrokerTokenExpiredError
+          );
+          throw loginErr;
+        }
       }
 
       const fresh = await store.read();
@@ -479,13 +514,22 @@ export function createSettingsRouter(
         return;
       }
 
-      const updated = await store.update((current) => ({
-        ...current,
-        brokerAccounts: current.brokerAccounts.filter((a) => a.id !== accountId),
-        pendingOAuth:
-          current.pendingOAuth?.accountId === accountId ? undefined : current.pendingOAuth,
-        portfolioCache: undefined,
-      }));
+      const updated = await store.update((current) => {
+        const nextHoldingsCache = current.accountHoldingsCache
+          ? { ...current.accountHoldingsCache }
+          : undefined;
+        if (nextHoldingsCache) {
+          delete nextHoldingsCache[accountId];
+        }
+        return {
+          ...current,
+          brokerAccounts: current.brokerAccounts.filter((a) => a.id !== accountId),
+          pendingOAuth:
+            current.pendingOAuth?.accountId === accountId ? undefined : current.pendingOAuth,
+          accountHoldingsCache: nextHoldingsCache,
+          portfolioCache: undefined,
+        };
+      });
       res.json(buildMaskedSettings(updated));
     } catch (err) {
       next(err);
@@ -518,7 +562,17 @@ export function createSettingsRouter(
         return;
       }
 
-      await portfolioService.completeAccountLogin(req.params.id, body);
+      try {
+        await portfolioService.completeAccountLogin(req.params.id, body);
+      } catch (loginErr) {
+        const msg = loginErr instanceof Error ? loginErr.message : 'Broker login callback failed.';
+        await portfolioService.recordAccountLoginFailure(
+          req.params.id,
+          msg,
+          loginErr instanceof BrokerTokenExpiredError
+        );
+        throw loginErr;
+      }
       const fresh = await store.read();
       res.json(buildMaskedSettings(fresh));
     } catch (err) {
@@ -539,6 +593,10 @@ export function createSettingsRouter(
         settings: buildMaskedSettings(fresh),
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Broker token refresh failed.';
+      await portfolioService
+        .recordAccountLoginFailure(req.params.id, msg, err instanceof BrokerTokenExpiredError)
+        .catch(() => {});
       next(err);
     }
   });
@@ -547,33 +605,44 @@ export function createSettingsRouter(
     const clientBase = process.env.CLIENT_ORIGIN?.trim() || '';
     const redirectTarget = (query: string) =>
       clientBase ? `${clientBase}/settings?${query}` : `/settings?${query}`;
+    const explicitAccountId =
+      typeof req.query.accountId === 'string' ? req.query.accountId.trim() : undefined;
+    let resolvedAccountId: string | undefined;
 
     try {
       const status = typeof req.query.status === 'string' ? req.query.status : 'success';
       const requestToken =
         typeof req.query.request_token === 'string' ? req.query.request_token.trim() : '';
-      const explicitAccountId =
-        typeof req.query.accountId === 'string' ? req.query.accountId.trim() : undefined;
 
       if (status !== 'success' || !requestToken) {
-        res.redirect(
-          redirectTarget(
-            `zerodha_error=${encodeURIComponent(
-              'Zerodha login was cancelled or did not return a request_token.'
-            )}`
-          )
-        );
+        const msg = 'Zerodha login was cancelled or did not return a request_token.';
+        const targetId = await portfolioService
+          .resolveOAuthAccountId('zerodha', explicitAccountId)
+          .catch(() => undefined);
+        if (targetId) {
+          await portfolioService.recordAccountLoginFailure(targetId, msg).catch(() => {});
+        }
+        res.redirect(redirectTarget(`zerodha_error=${encodeURIComponent(msg)}`));
         return;
       }
 
-      const accountId = await portfolioService.resolveOAuthAccountId(
+      resolvedAccountId = await portfolioService.resolveOAuthAccountId(
         'zerodha',
         explicitAccountId
       );
-      await portfolioService.completeAccountLogin(accountId, { requestToken });
+      await portfolioService.completeAccountLogin(resolvedAccountId, { requestToken });
       res.redirect(redirectTarget('zerodha=connected'));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Zerodha login callback failed.';
+      if (resolvedAccountId) {
+        await portfolioService
+          .recordAccountLoginFailure(
+            resolvedAccountId,
+            message,
+            err instanceof BrokerTokenExpiredError
+          )
+          .catch(() => {});
+      }
       res.redirect(redirectTarget(`zerodha_error=${encodeURIComponent(message)}`));
     }
   });
@@ -582,38 +651,51 @@ export function createSettingsRouter(
     const clientBase = process.env.CLIENT_ORIGIN?.trim() || '';
     const redirectTarget = (query: string) =>
       clientBase ? `${clientBase}/settings?${query}` : `/settings?${query}`;
+    const stateParam = typeof req.query.state === 'string' ? req.query.state : undefined;
+    let resolvedAccountId: string | undefined;
 
     try {
       const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
       const errorParam = typeof req.query.error === 'string' ? req.query.error : '';
-      const stateParam = typeof req.query.state === 'string' ? req.query.state : undefined;
 
       if (errorParam || !code) {
-        res.redirect(
-          redirectTarget(
-            `upstox_error=${encodeURIComponent(
-              errorParam || 'Upstox login was cancelled or did not return an authorization code.'
-            )}`
-          )
-        );
+        const msg =
+          errorParam || 'Upstox login was cancelled or did not return an authorization code.';
+        const targetId = await portfolioService
+          .resolveOAuthAccountId('upstox', undefined, stateParam)
+          .catch(() => undefined);
+        if (targetId) {
+          await portfolioService.recordAccountLoginFailure(targetId, msg).catch(() => {});
+        }
+        res.redirect(redirectTarget(`upstox_error=${encodeURIComponent(msg)}`));
         return;
       }
 
-      const accountId = await portfolioService.resolveOAuthAccountId(
+      resolvedAccountId = await portfolioService.resolveOAuthAccountId(
         'upstox',
         undefined,
         stateParam
       );
-      await portfolioService.completeAccountLogin(accountId, { code });
+      await portfolioService.completeAccountLogin(resolvedAccountId, { code });
       res.redirect(redirectTarget('upstox=connected'));
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Upstox login callback failed.';
+      if (resolvedAccountId) {
+        await portfolioService
+          .recordAccountLoginFailure(
+            resolvedAccountId,
+            message,
+            err instanceof BrokerTokenExpiredError
+          )
+          .catch(() => {});
+      }
       res.redirect(redirectTarget(`upstox_error=${encodeURIComponent(message)}`));
     }
   });
 
   // Fallback OAuth completion when frontend receives ?request_token=... or ?code=...
   router.post('/oauth/complete', async (req, res, next) => {
+    let targetId: string | undefined;
     try {
       const body = z
         .object({
@@ -626,7 +708,7 @@ export function createSettingsRouter(
         })
         .parse(req.body ?? {});
 
-      const targetId = await portfolioService.resolveOAuthAccountId(
+      targetId = await portfolioService.resolveOAuthAccountId(
         body.broker,
         body.accountId,
         body.state
@@ -642,6 +724,12 @@ export function createSettingsRouter(
         settings: buildMaskedSettings(fresh),
       });
     } catch (err) {
+      if (targetId) {
+        const msg = err instanceof Error ? err.message : 'OAuth login failed.';
+        await portfolioService
+          .recordAccountLoginFailure(targetId, msg, err instanceof BrokerTokenExpiredError)
+          .catch(() => {});
+      }
       if (err instanceof z.ZodError) {
         res.status(400).json({ error: err.errors[0]?.message ?? 'Invalid OAuth callback payload' });
         return;

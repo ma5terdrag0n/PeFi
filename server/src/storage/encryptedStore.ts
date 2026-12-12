@@ -66,6 +66,7 @@ export function normalizeStoreData(raw: Partial<PersistedStoreData>): PersistedS
     pendingOAuth: raw.pendingOAuth,
     llm: raw.llm,
     portfolioCache: raw.portfolioCache,
+    accountHoldingsCache: raw.accountHoldingsCache,
   };
 }
 

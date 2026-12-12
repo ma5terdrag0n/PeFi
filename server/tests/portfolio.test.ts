@@ -1125,4 +1125,189 @@ describe('UpstoxAdapter with upstox-js-sdk', () => {
       await fs.rm(dir, { recursive: true, force: true });
     }
   });
+
+  it('preserves previously fetched holdings and lastFetchedAt when broker login or sync fails', async () => {
+    const dir = await createTempDir();
+    let zerodhaShouldFail = false;
+
+    try {
+      const zerodhaAdapter = new ZerodhaAdapter(
+        () =>
+          ({
+            setAccessToken() {},
+            setSessionExpiryHook() {},
+            async getHoldings() {
+              if (zerodhaShouldFail) {
+                throw { error_type: 'TokenException', message: 'Session expired' };
+              }
+              return [
+                {
+                  tradingsymbol: 'TCS',
+                  isin: 'INE467B01029',
+                  quantity: 5,
+                  average_price: 3000,
+                  last_price: 3600,
+                },
+              ];
+            },
+            async getMFHoldings() {
+              return [];
+            },
+          }) as unknown as Connect
+      );
+
+      const upstoxAdapter = new UpstoxAdapter(() => ({
+        async getHoldings() {
+          return {
+            status: 'success',
+            data: [
+              {
+                isin: 'INE002A01018',
+                companyName: 'Reliance Industries Ltd',
+                tradingSymbol: 'RELIANCE',
+                quantity: 4,
+                t1Quantity: 0,
+                averagePrice: 2400,
+                lastPrice: 2800,
+              },
+            ],
+          };
+        },
+        async getMutualFundHoldings() {
+          return { status: 'success', data: [] };
+        },
+        async exchangeToken() {
+          return {};
+        },
+      }));
+
+      const store = new EncryptedStore(dir);
+      const portfolioService = new PortfolioService(store, zerodhaAdapter, upstoxAdapter);
+      const { app } = createApp({ store, portfolioService });
+
+      const zRes = await invokeApp<{ account: { id: string } }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'zerodha',
+          tag: 'Personal',
+          apiKey: 'kite_key',
+          apiSecret: 'kite_secret',
+          accessToken: 'valid_kite_token',
+        },
+      });
+      assert.equal(zRes.status, 201);
+      const zerodhaId = zRes.body.account.id;
+
+      const uRes = await invokeApp<{ account: { id: string } }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'upstox',
+          tag: 'Dad',
+          accessToken: 'valid_upstox_token',
+        },
+      });
+      assert.equal(uRes.status, 201);
+
+      // Initial sync succeeds for both accounts
+      const firstSync = await invokeApp<PortfolioSnapshot>(app, {
+        method: 'POST',
+        path: '/api/portfolio/sync',
+      });
+      assert.equal(firstSync.status, 200);
+      assert.equal(firstSync.body.holdings.length, 2);
+
+      const initialZerodhaStatus = firstSync.body.brokerStatuses.find(
+        (s) => s.accountId === zerodhaId
+      );
+      assert.ok(initialZerodhaStatus);
+      assert.equal(initialZerodhaStatus.status, 'ok');
+      assert.equal(initialZerodhaStatus.usingCachedHoldings, false);
+      const initialFetchedAt = initialZerodhaStatus.lastFetchedAt;
+      assert.ok(initialFetchedAt);
+
+      // Simulate time advancing + Zerodha session expiring / login failing
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      zerodhaShouldFail = true;
+
+      // Failed manual refresh in Settings also records failure without losing holdings
+      const failedRefresh = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: `/api/settings/accounts/${zerodhaId}/refresh`,
+      });
+      assert.equal(failedRefresh.status, 400);
+
+      const afterFailedRefresh = await invokeApp<PortfolioSnapshot>(app, {
+        method: 'GET',
+        path: '/api/portfolio',
+      });
+      assert.equal(afterFailedRefresh.status, 200);
+      assert.equal(afterFailedRefresh.body.holdings.length, 2);
+      const refreshFailedStatus = afterFailedRefresh.body.brokerStatuses.find(
+        (s) => s.accountId === zerodhaId
+      );
+      assert.ok(refreshFailedStatus);
+      assert.equal(refreshFailedStatus.status, 'error');
+      assert.equal(refreshFailedStatus.usingCachedHoldings, true);
+      assert.equal(refreshFailedStatus.lastFetchedAt, initialFetchedAt);
+
+      // Subsequent sync fails for Zerodha but succeeds for Upstox:
+      // Zerodha holdings remain visible with original lastFetchedAt; Upstox gets a newer timestamp
+      const secondSync = await invokeApp<PortfolioSnapshot>(app, {
+        method: 'POST',
+        path: '/api/portfolio/sync',
+      });
+      assert.equal(secondSync.status, 200);
+      assert.equal(secondSync.body.holdings.length, 2);
+      const tcsHolding = secondSync.body.holdings.find((h) => h.symbol === 'TCS');
+      assert.ok(tcsHolding);
+      assert.equal(tcsHolding.current, 18000);
+
+      const failedStatus = secondSync.body.brokerStatuses.find((s) => s.accountId === zerodhaId);
+      const okStatus = secondSync.body.brokerStatuses.find((s) => s.broker === 'upstox');
+      assert.ok(failedStatus);
+      assert.ok(okStatus);
+      assert.equal(failedStatus.status, 'token_expired');
+      assert.equal(failedStatus.usingCachedHoldings, true);
+      assert.equal(failedStatus.holdingsCount, 1);
+      assert.equal(failedStatus.lastFetchedAt, initialFetchedAt);
+      assert.equal(okStatus.status, 'ok');
+      assert.equal(okStatus.usingCachedHoldings, false);
+      assert.notEqual(okStatus.lastFetchedAt, initialFetchedAt);
+
+      // Renaming tag while Zerodha is still failing clears portfolioCache,
+      // yet getPortfolio() still falls back to accountHoldingsCache with the new tag!
+      const renameRes = await invokeApp(app, {
+        method: 'PUT',
+        path: `/api/settings/accounts/${zerodhaId}`,
+        body: { tag: 'Self' },
+      });
+      assert.equal(renameRes.status, 200);
+
+      const afterRename = await invokeApp<PortfolioSnapshot>(app, {
+        method: 'GET',
+        path: '/api/portfolio',
+      });
+      assert.equal(afterRename.status, 200);
+      assert.ok(afterRename.body.availableTags.includes('Self'));
+      const renamedHolding = afterRename.body.holdings.find((h) => h.symbol === 'TCS');
+      assert.ok(renamedHolding);
+      assert.deepEqual(renamedHolding.tags, ['Self']);
+      const renamedStatus = afterRename.body.brokerStatuses.find((s) => s.accountId === zerodhaId);
+      assert.equal(renamedStatus?.lastFetchedAt, initialFetchedAt);
+      assert.equal(renamedStatus?.usingCachedHoldings, true);
+
+      // Deleting the account cleans up its cached holdings
+      const delRes = await invokeApp(app, {
+        method: 'DELETE',
+        path: `/api/settings/accounts/${zerodhaId}`,
+      });
+      assert.equal(delRes.status, 200);
+      const rawStoreAfterDelete = await store.read();
+      assert.equal(rawStoreAfterDelete.accountHoldingsCache?.[zerodhaId], undefined);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -1,10 +1,20 @@
 import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
-import type { AggregatedHolding } from '../types';
-import { brokerLabel, formatINR, formatPct, formatSignedINR, MASKED_AMOUNT } from '../utils/format';
+import type { AggregatedHolding, BrokerSyncStatus } from '../types';
+import {
+  brokerLabel,
+  formatINR,
+  formatPct,
+  formatShortDate,
+  formatSignedINR,
+  formatTimestamp,
+  MASKED_AMOUNT,
+} from '../utils/format';
+import { getStatusLastFetchedAt } from '../utils/tagStatus';
 
 interface HoldingsTableProps {
   holdings: AggregatedHolding[];
+  brokerStatuses?: BrokerSyncStatus[];
   hideAmounts?: boolean;
 }
 
@@ -12,11 +22,20 @@ type AssetFilter = 'ALL' | 'STOCK' | 'MUTUAL_FUND';
 type SortColumn = 'invested' | 'current' | 'returns';
 type SortDirection = 'asc' | 'desc';
 
-export function HoldingsTable({ holdings, hideAmounts = false }: HoldingsTableProps) {
+export function HoldingsTable({
+  holdings,
+  brokerStatuses = [],
+  hideAmounts = false,
+}: HoldingsTableProps) {
   const [filter, setFilter] = useState<AssetFilter>('ALL');
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortColumn>('current');
   const [sortDir, setSortDir] = useState<SortDirection>('desc');
+
+  const statusByAccountId = useMemo(
+    () => new Map(brokerStatuses.map((s) => [s.accountId, s])),
+    [brokerStatuses]
+  );
 
   function handleSort(column: SortColumn) {
     if (sortBy === column) {
@@ -168,14 +187,34 @@ export function HoldingsTable({ holdings, hideAmounts = false }: HoldingsTablePr
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
                               {item.assetType === 'MUTUAL_FUND' ? 'Mutual Fund' : 'Equity'}
                             </span>
-                            {item.breakdown.map((b) => (
-                              <span
-                                key={b.accountId}
-                                className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 ring-1 ring-sky-500/20 dark:text-sky-300"
-                              >
-                                {brokerLabel(b.broker)} • {b.tag}
-                              </span>
-                            ))}
+                            {item.breakdown.map((b) => {
+                              const acctStatus = statusByAccountId.get(b.accountId);
+                              const isStale = Boolean(acctStatus && acctStatus.status !== 'ok');
+                              const fetchedAt = acctStatus
+                                ? getStatusLastFetchedAt(acctStatus)
+                                : undefined;
+                              return (
+                                <span
+                                  key={b.accountId}
+                                  title={
+                                    fetchedAt
+                                      ? `Last fetched: ${formatTimestamp(fetchedAt)}${
+                                          isStale ? ' (cached)' : ''
+                                        }`
+                                      : undefined
+                                  }
+                                  className={[
+                                    'rounded px-1.5 py-0.5 text-[10px] font-medium ring-1',
+                                    isStale
+                                      ? 'bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-300'
+                                      : 'bg-sky-500/10 text-sky-700 ring-sky-500/20 dark:text-sky-300',
+                                  ].join(' ')}
+                                >
+                                  {brokerLabel(b.broker)} • {b.tag}
+                                  {isStale && fetchedAt ? ` • Cached ${formatShortDate(fetchedAt)}` : ''}
+                                </span>
+                              );
+                            })}
                             <span className="text-slate-400 dark:text-slate-500">
                               Qty {item.quantity.toFixed(item.assetType === 'MUTUAL_FUND' ? 2 : 0)}
                             </span>

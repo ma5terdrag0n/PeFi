@@ -61,7 +61,9 @@ export interface BrokerSyncStatus {
   status: 'ok' | 'error' | 'token_expired' | 'not_connected';
   holdingsCount: number;
   lastSyncedAt?: string;
+  lastFetchedAt?: string;
   lastRefreshedAt?: string;
+  usingCachedHoldings?: boolean;
   error?: string;
 }
 

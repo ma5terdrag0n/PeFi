@@ -32,6 +32,17 @@ export function formatTimestamp(iso?: string): string {
   });
 }
 
+export function formatShortDate(iso?: string): string {
+  if (!iso) return 'Not fetched';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return 'Not fetched';
+  return date.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
 export function brokerLabel(broker: string): string {
   if (broker === 'zerodha') return 'Zerodha';
   if (broker === 'upstox') return 'Upstox';

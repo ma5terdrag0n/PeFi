@@ -19,6 +19,8 @@ export interface ZerodhaCredentials {
   userName?: string;
   updatedAt: string;
   lastRefreshedAt?: string;
+  lastLoginError?: string;
+  lastLoginErrorAt?: string;
 }
 
 export interface UpstoxCredentials {
@@ -37,6 +39,8 @@ export interface UpstoxCredentials {
   userName?: string;
   updatedAt: string;
   lastRefreshedAt?: string;
+  lastLoginError?: string;
+  lastLoginErrorAt?: string;
 }
 
 export interface ZerodhaAccount extends ZerodhaCredentials {
@@ -139,8 +143,18 @@ export interface BrokerSyncStatus {
   status: 'ok' | 'error' | 'token_expired' | 'not_connected';
   holdingsCount: number;
   lastSyncedAt?: string;
+  lastFetchedAt?: string;
   lastRefreshedAt?: string;
+  usingCachedHoldings?: boolean;
   error?: string;
+}
+
+export interface AccountHoldingsCacheEntry {
+  accountId: string;
+  broker: BrokerId;
+  tag: string;
+  holdings: BrokerHoldingRaw[];
+  lastFetchedAt: string;
 }
 
 export interface PortfolioSnapshot {
@@ -172,6 +186,7 @@ export interface PersistedStoreData {
   pendingOAuth?: PendingOAuthState;
   llm?: LlmConfig;
   portfolioCache?: PortfolioSnapshot;
+  accountHoldingsCache?: Record<string, AccountHoldingsCacheEntry>;
   // Optional legacy v1 container migrated automatically on read
   brokers?: LegacyBrokersMap;
 }
@@ -200,6 +215,8 @@ export interface MaskedBrokerAccount {
   userName?: string;
   updatedAt: string;
   lastRefreshedAt?: string;
+  lastLoginError?: string;
+  lastLoginErrorAt?: string;
 }
 
 export interface MaskedSettingsResponse {

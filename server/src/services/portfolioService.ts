@@ -8,6 +8,7 @@ import { UpstoxAdapter } from '../brokers/upstox.js';
 import { ZerodhaAdapter } from '../brokers/zerodha.js';
 import type { EncryptedStore } from '../storage/encryptedStore.js';
 import type {
+  AccountHoldingsCacheEntry,
   AggregatedHolding,
   BrokerBreakdownItem,
   BrokerHoldingRaw,
@@ -212,6 +213,71 @@ export class PortfolioService {
     private readonly demo = new DemoAdapter()
   ) {}
 
+  private getCachedAccountHoldings(
+    data: PersistedStoreData,
+    acct: StoredBrokerAccount
+  ): { holdings: BrokerHoldingRaw[]; lastFetchedAt?: string } | undefined {
+    const cachedEntry = data.accountHoldingsCache?.[acct.id];
+    if (cachedEntry) {
+      return {
+        holdings: cachedEntry.holdings.map((h) => ({
+          ...h,
+          accountId: acct.id,
+          broker: acct.broker,
+          tag: acct.tag,
+        })),
+        lastFetchedAt: cachedEntry.lastFetchedAt,
+      };
+    }
+
+    if (!data.portfolioCache) {
+      return undefined;
+    }
+
+    const prevStatus = data.portfolioCache.brokerStatuses?.find(
+      (s) => s.accountId === acct.id
+    );
+    const reconstructed: BrokerHoldingRaw[] = [];
+
+    for (const h of data.portfolioCache.holdings ?? []) {
+      for (const b of h.breakdown ?? []) {
+        if (b.accountId !== acct.id) continue;
+        const averagePrice = b.quantity > 0 ? b.invested / b.quantity : h.averagePrice;
+        const returnsPct = b.invested > 0 ? (b.returns / b.invested) * 100 : 0;
+        reconstructed.push({
+          accountId: acct.id,
+          broker: acct.broker,
+          tag: acct.tag,
+          symbol: h.symbol,
+          name: h.name,
+          isin: h.isin,
+          assetType: h.assetType,
+          quantity: b.quantity,
+          averagePrice,
+          lastPrice: b.lastPrice,
+          invested: b.invested,
+          current: b.current,
+          returns: b.returns,
+          returnsPct,
+        });
+      }
+    }
+
+    if (reconstructed.length === 0) {
+      return undefined;
+    }
+
+    const lastFetchedAt =
+      prevStatus?.lastFetchedAt ??
+      (prevStatus?.status === 'ok' ? prevStatus.lastSyncedAt : undefined) ??
+      data.portfolioCache.lastSyncedAt;
+
+    return {
+      holdings: reconstructed,
+      lastFetchedAt,
+    };
+  }
+
   private getConnectedMeta(data: PersistedStoreData): {
     connectedBrokers: BrokerId[];
     connectedAccounts: ConnectedAccountInfo[];
@@ -224,7 +290,8 @@ export class PortfolioService {
     for (const acct of data.brokerAccounts) {
       const canAutoAuthUpstox =
         acct.broker === 'upstox' && Boolean(acct.apiKey && acct.totpSecret && acct.pin);
-      if (acct.enabled && (acct.accessToken || canAutoAuthUpstox)) {
+      const hasCached = Boolean(this.getCachedAccountHoldings(data, acct)?.holdings.length);
+      if (acct.enabled && (acct.accessToken || canAutoAuthUpstox || hasCached)) {
         brokerSet.add(acct.broker);
         tagSet.add(acct.tag);
         connectedAccounts.push({
@@ -376,15 +443,89 @@ export class PortfolioService {
       updated = await this.upstox.exchangeAuthCode(acct, params.code ?? '', params.redirectUri);
     }
 
+    const cleaned: StoredBrokerAccount = {
+      ...updated,
+      lastLoginError: undefined,
+      lastLoginErrorAt: undefined,
+    };
+
     await this.store.update((current) => ({
       ...current,
-      brokerAccounts: current.brokerAccounts.map((a) => (a.id === accountId ? updated : a)),
+      brokerAccounts: current.brokerAccounts.map((a) => (a.id === accountId ? cleaned : a)),
       pendingOAuth:
         current.pendingOAuth?.accountId === accountId ? undefined : current.pendingOAuth,
       portfolioCache: undefined,
     }));
 
-    return updated;
+    return cleaned;
+  }
+
+  async recordAccountLoginFailure(
+    accountId: string,
+    errorMessage: string,
+    isTokenExpired = false
+  ): Promise<void> {
+    const now = new Date().toISOString();
+    await this.store.update((current) => {
+      const acct = current.brokerAccounts.find((a) => a.id === accountId);
+      if (!acct) return current;
+
+      const updatedAccounts = current.brokerAccounts.map((a) =>
+        a.id === accountId
+          ? { ...a, lastLoginError: errorMessage, lastLoginErrorAt: now }
+          : a
+      );
+
+      if (!current.portfolioCache) {
+        return {
+          ...current,
+          brokerAccounts: updatedAccounts,
+        };
+      }
+
+      const cached = this.getCachedAccountHoldings(current, acct);
+      const hasExistingHoldings = Boolean(cached?.holdings.length);
+      const prevStatus = current.portfolioCache.brokerStatuses.find(
+        (s) => s.accountId === accountId
+      );
+      const nextStatus: BrokerSyncStatus = {
+        accountId: acct.id,
+        broker: acct.broker,
+        tag: acct.tag,
+        userName: acct.userName,
+        userId: acct.userId,
+        connected: true,
+        status: isTokenExpired ? 'token_expired' : 'error',
+        holdingsCount: cached?.holdings.length ?? prevStatus?.holdingsCount ?? 0,
+        lastSyncedAt: now,
+        lastFetchedAt:
+          cached?.lastFetchedAt ??
+          prevStatus?.lastFetchedAt ??
+          (prevStatus?.status === 'ok' ? prevStatus.lastSyncedAt : undefined),
+        lastRefreshedAt: acct.lastRefreshedAt,
+        usingCachedHoldings: hasExistingHoldings,
+        error: errorMessage,
+      };
+
+      const existingIdx = current.portfolioCache.brokerStatuses.findIndex(
+        (s) => s.accountId === accountId
+      );
+      const nextBrokerStatuses =
+        existingIdx >= 0
+          ? current.portfolioCache.brokerStatuses.map((s, idx) =>
+              idx === existingIdx ? nextStatus : s
+            )
+          : [...current.portfolioCache.brokerStatuses, nextStatus];
+
+      return {
+        ...current,
+        brokerAccounts: updatedAccounts,
+        portfolioCache: {
+          ...current.portfolioCache,
+          brokerStatuses: nextBrokerStatuses,
+        },
+      };
+    });
   }
 
   async getPortfolio(): Promise<PortfolioSnapshot> {
@@ -409,11 +550,22 @@ export class PortfolioService {
     }
 
     if (data.portfolioCache && data.portfolioCache.holdings.length > 0) {
+      const brokerStatuses = (data.portfolioCache.brokerStatuses ?? []).map((status) => ({
+        ...status,
+        lastFetchedAt:
+          status.lastFetchedAt ??
+          data.accountHoldingsCache?.[status.accountId]?.lastFetchedAt ??
+          (status.status === 'ok'
+            ? status.lastSyncedAt ?? data.portfolioCache?.lastSyncedAt
+            : undefined),
+      }));
+
       return {
         ...data.portfolioCache,
         connectedBrokers,
         connectedAccounts,
         availableTags,
+        brokerStatuses,
       };
     }
 
@@ -461,14 +613,30 @@ export class PortfolioService {
 
     if (acct.broker === 'zerodha') {
       const result = await this.zerodha.refreshSession(acct);
-      await this.updateStoredAccount(acct.id, result.updatedCredentials);
+      await this.updateStoredAccount(
+        acct.id,
+        {
+          ...result.updatedCredentials,
+          lastLoginError: undefined,
+          lastLoginErrorAt: undefined,
+        },
+        true
+      );
       return {
         refreshedAt: result.updatedCredentials.lastRefreshedAt ?? new Date().toISOString(),
       };
     }
 
     const result = await this.upstox.refreshSession(acct);
-    await this.updateStoredAccount(acct.id, result.updatedCredentials);
+    await this.updateStoredAccount(
+      acct.id,
+      {
+        ...result.updatedCredentials,
+        lastLoginError: undefined,
+        lastLoginErrorAt: undefined,
+      },
+      true
+    );
     return {
       refreshedAt: result.updatedCredentials.lastRefreshedAt ?? new Date().toISOString(),
     };
@@ -502,23 +670,66 @@ export class PortfolioService {
 
     const allRaw: BrokerHoldingRaw[] = [];
     const brokerStatuses: BrokerSyncStatus[] = [];
+    const succeededAccountCache = new Map<string, AccountHoldingsCacheEntry>();
+    const failedAccountErrors = new Map<string, string>();
     const now = new Date().toISOString();
 
     for (const acct of data.brokerAccounts) {
+      if (!acct.enabled) continue;
       const canAutoAuthUpstox = acct.broker === 'upstox' && this.upstox.canRefresh(acct);
-      if (!acct.enabled || (!acct.accessToken && !canAutoAuthUpstox)) continue;
+      const cached = this.getCachedAccountHoldings(data, acct);
+
+      if (!acct.accessToken && !canAutoAuthUpstox) {
+        if (!cached) continue;
+        allRaw.push(...cached.holdings);
+        brokerStatuses.push({
+          accountId: acct.id,
+          broker: acct.broker,
+          tag: acct.tag,
+          userName: acct.userName,
+          userId: acct.userId,
+          connected: true,
+          status: acct.lastLoginError ? 'error' : 'token_expired',
+          holdingsCount: cached.holdings.length,
+          lastSyncedAt: now,
+          lastFetchedAt: cached.lastFetchedAt,
+          lastRefreshedAt: acct.lastRefreshedAt,
+          usingCachedHoldings: cached.holdings.length > 0,
+          error:
+            acct.lastLoginError ||
+            'Broker login failed or session expired. Showing previously fetched holdings.',
+        });
+        continue;
+      }
 
       try {
         const result =
           acct.broker === 'zerodha'
             ? await this.fetchWithAutoRefresh(this.zerodha, acct, (updated) =>
-                this.updateStoredAccount(acct.id, { ...acct, ...updated })
+                this.updateStoredAccount(acct.id, {
+                  ...acct,
+                  ...updated,
+                  lastLoginError: undefined,
+                  lastLoginErrorAt: undefined,
+                })
               )
             : await this.fetchWithAutoRefresh(this.upstox, acct, (updated) =>
-                this.updateStoredAccount(acct.id, { ...acct, ...updated })
+                this.updateStoredAccount(acct.id, {
+                  ...acct,
+                  ...updated,
+                  lastLoginError: undefined,
+                  lastLoginErrorAt: undefined,
+                })
               );
 
         allRaw.push(...result.holdings);
+        succeededAccountCache.set(acct.id, {
+          accountId: acct.id,
+          broker: acct.broker,
+          tag: acct.tag,
+          holdings: result.holdings,
+          lastFetchedAt: now,
+        });
         brokerStatuses.push({
           accountId: acct.id,
           broker: acct.broker,
@@ -529,9 +740,16 @@ export class PortfolioService {
           status: 'ok',
           holdingsCount: result.holdings.length,
           lastSyncedAt: now,
+          lastFetchedAt: now,
           lastRefreshedAt: result.refreshedAt ?? acct.lastRefreshedAt,
+          usingCachedHoldings: false,
         });
       } catch (err) {
+        const errorMessage = (err as Error).message;
+        failedAccountErrors.set(acct.id, errorMessage);
+        if (cached) {
+          allRaw.push(...cached.holdings);
+        }
         brokerStatuses.push({
           accountId: acct.id,
           broker: acct.broker,
@@ -540,9 +758,12 @@ export class PortfolioService {
           userId: acct.userId,
           connected: true,
           status: err instanceof BrokerTokenExpiredError ? 'token_expired' : 'error',
-          holdingsCount: 0,
+          holdingsCount: cached?.holdings.length ?? 0,
           lastSyncedAt: now,
-          error: (err as Error).message,
+          lastFetchedAt: cached?.lastFetchedAt,
+          lastRefreshedAt: acct.lastRefreshedAt,
+          usingCachedHoldings: Boolean(cached?.holdings.length),
+          error: errorMessage,
         });
       }
     }
@@ -558,6 +779,8 @@ export class PortfolioService {
         status: 'ok',
         holdingsCount: holdings.length,
         lastSyncedAt: now,
+        lastFetchedAt: now,
+        usingCachedHoldings: false,
       });
     }
 
@@ -583,10 +806,40 @@ export class PortfolioService {
       lastSyncedAt: now,
     };
 
-    await this.store.update((current) => ({
-      ...current,
-      portfolioCache: snapshot,
-    }));
+    await this.store.update((current) => {
+      const nextHoldingsCache: Record<string, AccountHoldingsCacheEntry> = {
+        ...(current.accountHoldingsCache ?? {}),
+      };
+      for (const [acctId, entry] of succeededAccountCache.entries()) {
+        nextHoldingsCache[acctId] = entry;
+      }
+
+      const nextAccounts = current.brokerAccounts.map((a) => {
+        if (succeededAccountCache.has(a.id)) {
+          return {
+            ...a,
+            lastLoginError: undefined,
+            lastLoginErrorAt: undefined,
+          };
+        }
+        const failMsg = failedAccountErrors.get(a.id);
+        if (failMsg) {
+          return {
+            ...a,
+            lastLoginError: failMsg,
+            lastLoginErrorAt: now,
+          };
+        }
+        return a;
+      });
+
+      return {
+        ...current,
+        brokerAccounts: nextAccounts,
+        accountHoldingsCache: nextHoldingsCache,
+        portfolioCache: snapshot,
+      };
+    });
 
     return snapshot;
   }

@@ -28,6 +28,7 @@ import {
   brokerLabel,
   formatINR,
   formatPct,
+  formatShortDate,
   formatSignedINR,
   formatTimestamp,
   MASKED_AMOUNT,
@@ -37,6 +38,7 @@ import {
   resolveSelectedTags,
   saveCachedSelectedTags,
 } from '../utils/tagSelection';
+import { buildTagFetchStatusMap, getStatusLastFetchedAt } from '../utils/tagStatus';
 
 const HIDE_AMOUNTS_STORAGE_KEY = 'pefi-hide-amounts';
 
@@ -246,8 +248,8 @@ export function PortfolioPage() {
     return buildPortfolioInsights(filteredHoldings, filteredSummary, activeTagsParam)[0] ?? null;
   }, [isConnected, filteredHoldings, filteredSummary, activeTagsParam]);
   const brokerErrors =
-    snapshot?.brokerStatuses.filter((b) => b.status === 'error' || b.status === 'token_expired') ??
-    [];
+    snapshot?.brokerStatuses.filter((b) => b.status !== 'ok') ?? [];
+  const tagStatusMap = useMemo(() => buildTagFetchStatusMap(snapshot), [snapshot]);
 
   return (
     <div className="flex min-h-full flex-col gap-5 p-6 xl:h-full xl:overflow-hidden">
@@ -260,14 +262,40 @@ export function PortfolioPage() {
             {isConnected ? (
               <>
                 <span>Connected accounts:</span>
-                {(snapshot?.connectedAccounts ?? []).map((acct) => (
-                  <span
-                    key={acct.id}
-                    className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300"
-                  >
-                    {brokerLabel(acct.broker)} • {acct.tag}
-                  </span>
-                ))}
+                {(snapshot?.connectedAccounts ?? []).map((acct) => {
+                  const acctStatus = snapshot?.brokerStatuses.find((s) => s.accountId === acct.id);
+                  const isError = Boolean(acctStatus && acctStatus.status !== 'ok');
+                  const acctFetchedAt = acctStatus
+                    ? getStatusLastFetchedAt(acctStatus, snapshot?.lastSyncedAt)
+                    : snapshot?.lastSyncedAt;
+                  const shortDate = acctFetchedAt ? formatShortDate(acctFetchedAt) : null;
+                  const titleText = acctFetchedAt
+                    ? `Last fetched: ${formatTimestamp(acctFetchedAt)}${
+                        isError && acctStatus?.error ? ` — ${acctStatus.error}` : ''
+                      }`
+                    : acctStatus?.error;
+                  return (
+                    <span
+                      key={acct.id}
+                      title={titleText}
+                      className={[
+                        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-medium ring-1',
+                        isError
+                          ? 'bg-amber-500/10 text-amber-800 ring-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
+                          : 'bg-emerald-500/10 text-emerald-700 ring-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300',
+                      ].join(' ')}
+                    >
+                      <span>
+                        {brokerLabel(acct.broker)} • {acct.tag}
+                      </span>
+                      {shortDate && (
+                        <span className="opacity-80">
+                          • {isError && acctStatus?.usingCachedHoldings ? `Cached ${shortDate}` : shortDate}
+                        </span>
+                      )}
+                    </span>
+                  );
+                })}
                 <span>•</span>
                 <span>Last synced {formatTimestamp(snapshot?.lastSyncedAt)}</span>
               </>
@@ -323,6 +351,16 @@ export function PortfolioPage() {
                     {brokerLabel(b.broker)} ({b.tag}):
                   </strong>{' '}
                   {b.error || 'Failed to sync holdings.'}
+                  {b.usingCachedHoldings && b.lastFetchedAt && (
+                    <>
+                      {' '}
+                      <span className="font-medium">
+                        Showing {b.holdingsCount} previously fetched{' '}
+                        {b.holdingsCount === 1 ? 'holding' : 'holdings'} from{' '}
+                        {formatTimestamp(b.lastFetchedAt)}.
+                      </span>
+                    </>
+                  )}
                 </span>
               </div>
               <Link
@@ -408,12 +446,25 @@ export function PortfolioPage() {
 
                     {availableTags.map((tag) => {
                       const active = selectedTags.includes(tag);
+                      const tagStatus = tagStatusMap[tag];
+                      const isStale = Boolean(tagStatus?.hasError);
+                      const dateLabel = tagStatus?.lastFetchedAt
+                        ? formatShortDate(tagStatus.lastFetchedAt)
+                        : 'Not fetched';
+                      const pillTitle = tagStatus?.lastFetchedAt
+                        ? `Last fetched: ${formatTimestamp(tagStatus.lastFetchedAt)}${
+                            isStale && tagStatus.usingCachedHoldings
+                              ? ' (showing previously fetched holdings — broker login failed)'
+                              : ''
+                          }`
+                        : 'No holdings fetched yet';
                       return (
                         <button
                           key={tag}
                           type="button"
                           onClick={() => toggleTag(tag)}
                           aria-pressed={active}
+                          title={pillTitle}
                           className={[
                             'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors',
                             active
@@ -422,7 +473,31 @@ export function PortfolioPage() {
                           ].join(' ')}
                         >
                           {active && <Check className="h-3 w-3" />}
+                          {isStale && (
+                            <AlertTriangle
+                              className={[
+                                'h-3 w-3',
+                                active ? 'text-amber-200' : 'text-amber-500 dark:text-amber-400',
+                              ].join(' ')}
+                            />
+                          )}
                           <span>{tag}</span>
+                          <span
+                            className={[
+                              'rounded-full px-1.5 py-0.5 text-[10px] font-normal leading-none',
+                              isStale
+                                ? active
+                                  ? 'bg-amber-400/25 text-amber-100'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : active
+                                  ? 'bg-white/20 text-indigo-50'
+                                  : 'bg-slate-200/70 text-slate-500 dark:bg-slate-800 dark:text-slate-400',
+                            ].join(' ')}
+                          >
+                            {isStale && tagStatus?.usingCachedHoldings
+                              ? `Cached ${dateLabel}`
+                              : dateLabel}
+                          </span>
                         </button>
                       );
                     })}
@@ -541,7 +616,11 @@ export function PortfolioPage() {
               />
 
               {/* Scrollable Holdings Table (10 visible rows, scroll for more, sortable) */}
-              <HoldingsTable holdings={filteredHoldings} hideAmounts={hideAmounts} />
+              <HoldingsTable
+                holdings={filteredHoldings}
+                brokerStatuses={snapshot?.brokerStatuses}
+                hideAmounts={hideAmounts}
+              />
             </>
           )}
           </div>

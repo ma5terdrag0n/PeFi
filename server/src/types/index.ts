@@ -29,6 +29,8 @@ export interface UpstoxCredentials {
   apiKey?: string;
   apiSecret?: string;
   redirectUri?: string;
+  totpSecret?: string;
+  pin?: string;
   refreshToken?: string;
   authCode?: string;
   userId?: string;
@@ -189,6 +191,8 @@ export interface MaskedBrokerAccount {
   hasApiSecret: boolean;
   hasAccessToken: boolean;
   hasRefreshToken: boolean;
+  hasTotpSecret: boolean;
+  hasPin: boolean;
   apiKeyMasked?: string;
   accessTokenMasked?: string;
   redirectUri?: string;

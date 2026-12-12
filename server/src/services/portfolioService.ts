@@ -18,6 +18,7 @@ import type {
   PersistedStoreData,
   PortfolioSnapshot,
   StoredBrokerAccount,
+  UpstoxCredentials,
 } from '../types/index.js';
 
 export function aggregateHoldings(rawHoldings: BrokerHoldingRaw[]): AggregatedHolding[] {
@@ -221,7 +222,9 @@ export class PortfolioService {
     const tagSet = new Set<string>();
 
     for (const acct of data.brokerAccounts) {
-      if (acct.enabled && acct.accessToken) {
+      const canAutoAuthUpstox =
+        acct.broker === 'upstox' && Boolean(acct.apiKey && acct.totpSecret && acct.pin);
+      if (acct.enabled && (acct.accessToken || canAutoAuthUpstox)) {
         brokerSet.add(acct.broker);
         tagSet.add(acct.tag);
         connectedAccounts.push({
@@ -340,6 +343,10 @@ export class PortfolioService {
     );
   }
 
+  async loginUpstoxWithTotp<T extends UpstoxCredentials>(credentials: T): Promise<T> {
+    return this.upstox.loginWithTotp(credentials);
+  }
+
   async completeAccountLogin(
     accountId: string,
     params: { requestToken?: string; code?: string; redirectUri?: string }
@@ -413,11 +420,20 @@ export class PortfolioService {
     return this.syncPortfolio();
   }
 
-  private async fetchWithAutoRefresh<TCreds extends { lastRefreshedAt?: string }>(
+  private async fetchWithAutoRefresh<
+    TCreds extends { accessToken?: string; lastRefreshedAt?: string },
+  >(
     adapter: BrokerAdapter<TCreds>,
     credentials: TCreds,
     persistUpdated: (updated: TCreds) => Promise<void>
   ): Promise<{ holdings: BrokerHoldingRaw[]; refreshedAt?: string }> {
+    if (!credentials.accessToken && adapter.canRefresh(credentials)) {
+      const refreshResult = await adapter.refreshSession(credentials);
+      await persistUpdated(refreshResult.updatedCredentials);
+      const holdings = await adapter.fetchHoldings(refreshResult.updatedCredentials);
+      return { holdings, refreshedAt: refreshResult.updatedCredentials.lastRefreshedAt };
+    }
+
     try {
       const holdings = await adapter.fetchHoldings(credentials);
       return { holdings };
@@ -489,7 +505,8 @@ export class PortfolioService {
     const now = new Date().toISOString();
 
     for (const acct of data.brokerAccounts) {
-      if (!acct.enabled || !acct.accessToken) continue;
+      const canAutoAuthUpstox = acct.broker === 'upstox' && this.upstox.canRefresh(acct);
+      if (!acct.enabled || (!acct.accessToken && !canAutoAuthUpstox)) continue;
 
       try {
         const result =

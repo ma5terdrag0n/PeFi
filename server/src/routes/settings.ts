@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
+import { normalizeTotpSecret } from '../brokers/totp.js';
 import { getLlmProvider, listLlmProviders } from '../llm/registry.js';
 import { PortfolioService } from '../services/portfolioService.js';
 import { EncryptedStore, maskSecret } from '../storage/encryptedStore.js';
@@ -35,6 +36,8 @@ export function buildMaskedAccount(acct: StoredBrokerAccount): MaskedBrokerAccou
     hasApiSecret: Boolean(acct.apiSecret),
     hasAccessToken: Boolean(acct.accessToken),
     hasRefreshToken: Boolean(acct.refreshToken),
+    hasTotpSecret: acct.broker === 'upstox' ? Boolean(acct.totpSecret) : false,
+    hasPin: acct.broker === 'upstox' ? Boolean(acct.pin) : false,
     apiKeyMasked: maskSecret(acct.apiKey),
     accessTokenMasked: maskSecret(acct.accessToken),
     redirectUri: acct.broker === 'upstox' ? acct.redirectUri : undefined,
@@ -88,6 +91,67 @@ function ensureUniqueTag(
   }
 }
 
+function resolveUpstoxCredentials(params: {
+  apiKey?: string;
+  apiSecret?: string;
+  accessToken?: string;
+  totpSecret?: string;
+  pin?: string;
+  removeTotpSecret?: boolean;
+}): {
+  apiKey?: string;
+  apiSecret?: string;
+  accessToken: string;
+  totpSecret?: string;
+  pin?: string;
+} {
+  const removeTotp = params.removeTotpSecret === true;
+  const totpSecret = removeTotp
+    ? undefined
+    : params.totpSecret
+      ? normalizeTotpSecret(params.totpSecret)
+      : undefined;
+  const pin = removeTotp ? undefined : params.pin;
+
+  if (totpSecret && !pin) {
+    throw new HttpValidationError(
+      400,
+      'Upstox 6-digit Login PIN is required when TOTP Secret is provided.'
+    );
+  }
+  if (pin && !totpSecret) {
+    throw new HttpValidationError(
+      400,
+      'Upstox TOTP Secret is required when Login PIN is provided.'
+    );
+  }
+  if (pin && !/^\d{6}$/.test(pin)) {
+    throw new HttpValidationError(400, 'Upstox Login PIN must be exactly 6 digits.');
+  }
+  if (totpSecret && !params.apiKey) {
+    throw new HttpValidationError(400, 'Upstox API Key is required for TOTP login.');
+  }
+
+  const accessToken = params.accessToken ?? '';
+  const hasOAuth = Boolean(params.apiKey && params.apiSecret);
+  const hasTotp = Boolean(params.apiKey && totpSecret && pin);
+
+  if (!accessToken && !hasOAuth && !hasTotp) {
+    throw new HttpValidationError(
+      400,
+      'Provide your Upstox API Key & API Secret (OAuth), API Key + TOTP Secret + PIN (automated TOTP login), or a direct Access Token.'
+    );
+  }
+
+  return {
+    apiKey: params.apiKey,
+    apiSecret: params.apiSecret,
+    accessToken,
+    totpSecret,
+    pin,
+  };
+}
+
 const createAccountSchema = z.object({
   broker: z.enum(['zerodha', 'upstox']),
   tag: z.string().trim().min(1, 'Account tag is required').max(40, 'Tag must be 40 characters or fewer'),
@@ -99,6 +163,8 @@ const createAccountSchema = z.object({
   requestToken: z.string().trim().optional(),
   redirectUri: z.string().trim().optional(),
   authCode: z.string().trim().optional(),
+  totpSecret: z.string().trim().optional(),
+  pin: z.string().trim().optional(),
 });
 
 const updateAccountSchema = z.object({
@@ -116,6 +182,9 @@ const updateAccountSchema = z.object({
   requestToken: z.string().trim().optional(),
   redirectUri: z.string().trim().optional(),
   authCode: z.string().trim().optional(),
+  totpSecret: z.string().trim().optional(),
+  pin: z.string().trim().optional(),
+  removeTotpSecret: z.boolean().optional(),
 });
 
 const demoSchema = z.object({
@@ -150,10 +219,59 @@ export function createSettingsRouter(
       const id = crypto.randomUUID();
       let createdAccount: StoredBrokerAccount | undefined;
 
-      await store.update((current) => {
-        ensureUniqueTag(current.brokerAccounts, body.broker, body.tag);
+      if (body.broker === 'upstox') {
+        const creds = resolveUpstoxCredentials({
+          apiKey: body.apiKey || undefined,
+          apiSecret: body.apiSecret || undefined,
+          accessToken: body.accessToken ?? '',
+          totpSecret: body.totpSecret || undefined,
+          pin: body.pin || undefined,
+        });
 
-        if (body.broker === 'zerodha') {
+        const snapshot = await store.read();
+        ensureUniqueTag(snapshot.brokerAccounts, 'upstox', body.tag);
+
+        let account: UpstoxAccount = {
+          id,
+          broker: 'upstox',
+          tag: body.tag,
+          enabled: body.enabled ?? true,
+          accessToken: creds.accessToken,
+          apiKey: creds.apiKey,
+          apiSecret: creds.apiSecret,
+          redirectUri: body.redirectUri || undefined,
+          totpSecret: creds.totpSecret,
+          pin: creds.pin,
+          refreshToken: body.refreshToken || undefined,
+          authCode: body.authCode || undefined,
+          updatedAt: now,
+        };
+
+        if (creds.totpSecret && creds.pin && creds.apiKey && !creds.accessToken) {
+          account = await portfolioService.loginUpstoxWithTotp(account);
+          account.enabled = body.enabled ?? true;
+        }
+
+        await store.update((current) => {
+          ensureUniqueTag(current.brokerAccounts, 'upstox', body.tag);
+          createdAccount = account;
+          return {
+            ...current,
+            brokerAccounts: [...current.brokerAccounts, account],
+            portfolioCache: undefined,
+          };
+        });
+
+        if (body.authCode && !creds.totpSecret) {
+          await portfolioService.completeAccountLogin(id, {
+            code: body.authCode,
+            redirectUri: body.redirectUri,
+          });
+        }
+      } else {
+        await store.update((current) => {
+          ensureUniqueTag(current.brokerAccounts, body.broker, body.tag);
+
           const apiKey = body.apiKey ?? '';
           const accessToken = body.accessToken ?? '';
           const apiSecret = body.apiSecret || undefined;
@@ -187,48 +305,11 @@ export function createSettingsRouter(
             brokerAccounts: [...current.brokerAccounts, account],
             portfolioCache: undefined,
           };
-        }
-
-        const accessToken = body.accessToken ?? '';
-        const apiKey = body.apiKey || undefined;
-        const apiSecret = body.apiSecret || undefined;
-
-        if (!accessToken && !(apiKey && apiSecret)) {
-          throw new HttpValidationError(
-            400,
-            'Provide your Upstox API Key & API Secret (to log in via Upstox) or a direct Access Token.'
-          );
-        }
-
-        const account: UpstoxAccount = {
-          id,
-          broker: 'upstox',
-          tag: body.tag,
-          enabled: body.enabled ?? true,
-          accessToken,
-          apiKey,
-          apiSecret,
-          redirectUri: body.redirectUri || undefined,
-          refreshToken: body.refreshToken || undefined,
-          authCode: body.authCode || undefined,
-          updatedAt: now,
-        };
-        createdAccount = account;
-
-        return {
-          ...current,
-          brokerAccounts: [...current.brokerAccounts, account],
-          portfolioCache: undefined,
-        };
-      });
-
-      if (body.broker === 'zerodha' && body.requestToken) {
-        await portfolioService.completeAccountLogin(id, { requestToken: body.requestToken });
-      } else if (body.broker === 'upstox' && body.authCode) {
-        await portfolioService.completeAccountLogin(id, {
-          code: body.authCode,
-          redirectUri: body.redirectUri,
         });
+
+        if (body.requestToken) {
+          await portfolioService.completeAccountLogin(id, { requestToken: body.requestToken });
+        }
       }
 
       const fresh = await store.read();
@@ -257,75 +338,95 @@ export function createSettingsRouter(
       const now = new Date().toISOString();
       let updatedAccount: StoredBrokerAccount | undefined;
 
+      const snapshot = await store.read();
+      const existing = snapshot.brokerAccounts.find((a) => a.id === accountId);
+      if (!existing) {
+        throw new HttpValidationError(404, 'Broker account not found.');
+      }
+
+      const nextTag = body.tag ?? existing.tag;
+      ensureUniqueTag(snapshot.brokerAccounts, existing.broker, nextTag, accountId);
+
+      if (existing.broker === 'zerodha') {
+        const apiKey = body.apiKey || existing.apiKey;
+        const accessToken = body.accessToken || existing.accessToken;
+        const apiSecret = body.apiSecret || existing.apiSecret;
+        const refreshToken = body.refreshToken || existing.refreshToken;
+        const requestToken = body.requestToken || existing.requestToken;
+
+        if (!apiKey) {
+          throw new HttpValidationError(400, 'Zerodha API Key is required.');
+        }
+        if (!accessToken && !apiSecret) {
+          throw new HttpValidationError(
+            400,
+            'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
+          );
+        }
+
+        updatedAccount = {
+          ...existing,
+          tag: nextTag,
+          enabled: body.enabled ?? existing.enabled,
+          apiKey,
+          apiSecret,
+          accessToken,
+          refreshToken,
+          requestToken,
+          updatedAt: now,
+        };
+      } else {
+        const removeTotp = body.removeTotpSecret === true;
+        const refreshToken = body.refreshToken || existing.refreshToken;
+        const authCode = body.authCode || existing.authCode;
+        const redirectUri =
+          body.redirectUri !== undefined
+            ? body.redirectUri || existing.redirectUri
+            : existing.redirectUri;
+
+        const creds = resolveUpstoxCredentials({
+          apiKey: body.apiKey || existing.apiKey,
+          apiSecret: body.apiSecret || existing.apiSecret,
+          accessToken: body.accessToken || existing.accessToken,
+          totpSecret: body.totpSecret || existing.totpSecret,
+          pin: body.pin || existing.pin,
+          removeTotpSecret: removeTotp,
+        });
+
+        let candidate: UpstoxAccount = {
+          ...existing,
+          tag: nextTag,
+          enabled: body.enabled ?? existing.enabled,
+          accessToken: creds.accessToken,
+          apiKey: creds.apiKey,
+          apiSecret: creds.apiSecret,
+          redirectUri,
+          totpSecret: creds.totpSecret,
+          pin: creds.pin,
+          refreshToken,
+          authCode,
+          updatedAt: now,
+        };
+
+        const totpInputsChanged =
+          !removeTotp &&
+          Boolean(body.totpSecret || body.pin || (body.apiKey && creds.totpSecret && creds.pin));
+        const shouldTotpLogin =
+          !removeTotp &&
+          !body.accessToken &&
+          Boolean(creds.apiKey && creds.totpSecret && creds.pin) &&
+          (!creds.accessToken || totpInputsChanged);
+
+        if (shouldTotpLogin) {
+          candidate = await portfolioService.loginUpstoxWithTotp(candidate);
+          candidate.enabled = body.enabled ?? existing.enabled;
+        }
+
+        updatedAccount = candidate;
+      }
+
       await store.update((current) => {
-        const existing = current.brokerAccounts.find((a) => a.id === accountId);
-        if (!existing) {
-          throw new HttpValidationError(404, 'Broker account not found.');
-        }
-
-        const nextTag = body.tag ?? existing.tag;
         ensureUniqueTag(current.brokerAccounts, existing.broker, nextTag, accountId);
-
-        if (existing.broker === 'zerodha') {
-          const apiKey = body.apiKey || existing.apiKey;
-          const accessToken = body.accessToken || existing.accessToken;
-          const apiSecret = body.apiSecret || existing.apiSecret;
-          const refreshToken = body.refreshToken || existing.refreshToken;
-          const requestToken = body.requestToken || existing.requestToken;
-
-          if (!apiKey) {
-            throw new HttpValidationError(400, 'Zerodha API Key is required.');
-          }
-          if (!accessToken && !apiSecret) {
-            throw new HttpValidationError(
-              400,
-              'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
-            );
-          }
-
-          updatedAccount = {
-            ...existing,
-            tag: nextTag,
-            enabled: body.enabled ?? existing.enabled,
-            apiKey,
-            apiSecret,
-            accessToken,
-            refreshToken,
-            requestToken,
-            updatedAt: now,
-          };
-        } else {
-          const accessToken = body.accessToken || existing.accessToken;
-          const apiKey = body.apiKey || existing.apiKey;
-          const apiSecret = body.apiSecret || existing.apiSecret;
-          const refreshToken = body.refreshToken || existing.refreshToken;
-          const authCode = body.authCode || existing.authCode;
-          const redirectUri =
-            body.redirectUri !== undefined
-              ? body.redirectUri || existing.redirectUri
-              : existing.redirectUri;
-
-          if (!accessToken && !(apiKey && apiSecret)) {
-            throw new HttpValidationError(
-              400,
-              'Provide your Upstox API Key & API Secret (to log in via Upstox) or a direct Access Token.'
-            );
-          }
-
-          updatedAccount = {
-            ...existing,
-            tag: nextTag,
-            enabled: body.enabled ?? existing.enabled,
-            accessToken,
-            apiKey,
-            apiSecret,
-            redirectUri,
-            refreshToken,
-            authCode,
-            updatedAt: now,
-          };
-        }
-
         return {
           ...current,
           brokerAccounts: current.brokerAccounts.map((a) =>
@@ -335,11 +436,15 @@ export function createSettingsRouter(
         };
       });
 
-      if (updatedAccount?.broker === 'zerodha' && body.requestToken) {
+      if (updatedAccount.broker === 'zerodha' && body.requestToken) {
         await portfolioService.completeAccountLogin(accountId, {
           requestToken: body.requestToken,
         });
-      } else if (updatedAccount?.broker === 'upstox' && body.authCode) {
+      } else if (
+        updatedAccount.broker === 'upstox' &&
+        body.authCode &&
+        !(updatedAccount.totpSecret && updatedAccount.pin)
+      ) {
         await portfolioService.completeAccountLogin(accountId, {
           code: body.authCode,
           redirectUri: body.redirectUri,
@@ -347,7 +452,7 @@ export function createSettingsRouter(
       }
 
       const fresh = await store.read();
-      const freshAccount = fresh.brokerAccounts.find((a) => a.id === accountId) ?? updatedAccount!;
+      const freshAccount = fresh.brokerAccounts.find((a) => a.id === accountId) ?? updatedAccount;
       res.json({
         account: buildMaskedAccount(freshAccount),
         settings: buildMaskedSettings(fresh),

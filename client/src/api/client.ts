@@ -36,6 +36,9 @@ export interface BrokerAccountPayload {
   requestToken?: string;
   redirectUri?: string;
   authCode?: string;
+  totpSecret?: string;
+  pin?: string;
+  removeTotpSecret?: boolean;
 }
 
 export const api = {

@@ -385,6 +385,10 @@ export function SettingsPage() {
             <div className="divide-y divide-slate-200 dark:divide-slate-800/80">
               {accounts.map((acct) => {
                 const isBusy = busyAccountId === acct.id;
+                const usesUpstoxTotp =
+                  acct.broker === 'upstox' && acct.hasTotpSecret && acct.hasPin;
+                const canLogin =
+                  acct.hasApiKey && (acct.hasApiSecret || usesUpstoxTotp);
                 return (
                   <div
                     key={acct.id}
@@ -410,13 +414,20 @@ export function SettingsPage() {
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             Connected
                           </span>
-                        ) : acct.hasApiKey && acct.hasApiSecret ? (
+                        ) : canLogin ? (
                           <span className="rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 ring-1 ring-amber-500/30 dark:text-amber-300">
                             Login required
                           </span>
                         ) : (
                           <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                             Incomplete
+                          </span>
+                        )}
+
+                        {usesUpstoxTotp && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-700 ring-1 ring-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300">
+                            <ShieldCheck className="h-3 w-3" />
+                            TOTP Auto-Login
                           </span>
                         )}
                       </div>
@@ -456,16 +467,29 @@ export function SettingsPage() {
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {acct.hasApiKey && acct.hasApiSecret && (
+                      {usesUpstoxTotp && acct.hasApiKey ? (
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => void handleAccountLogin(acct)}
+                          onClick={() => void handleRefreshAccount(acct)}
                           className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-500 disabled:opacity-50 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
                         >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                          <span>{acct.connected ? 'Re-login' : 'Login'}</span>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span>{acct.connected ? 'Refresh (TOTP)' : 'Login (TOTP)'}</span>
                         </button>
+                      ) : (
+                        acct.hasApiKey &&
+                        acct.hasApiSecret && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleAccountLogin(acct)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-sky-500 disabled:opacity-50 dark:bg-sky-500 dark:text-slate-950 dark:hover:bg-sky-400"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            <span>{acct.connected ? 'Re-login' : 'Login'}</span>
+                          </button>
+                        )
                       )}
 
                       {acct.connected && acct.broker === 'zerodha' && acct.hasRefreshToken && (

@@ -5,6 +5,7 @@ import UpstoxClient, {
   type UpstoxTokenResponse,
 } from 'upstox-js-sdk';
 import type { BrokerHoldingRaw, UpstoxCredentials } from '../types/index.js';
+import { generateTotp } from './totp.js';
 import {
   BrokerApiError,
   BrokerTokenExpiredError,
@@ -14,6 +15,20 @@ import {
 
 const UPSTOX_API_VERSION = '2.0';
 const UPSTOX_AUTH_DIALOG_URL = 'https://api.upstox.com/v2/login/authorization/dialog';
+const UPSTOX_TOTP_TOKEN_URL = 'https://api.upstox.com/v2/totp-login/authorization/token';
+
+interface UpstoxTotpTokenApiResponse {
+  access_token?: string;
+  user_id?: string;
+  user_name?: string;
+  message?: string;
+  errors?: Array<{ message?: string; errorCode?: string }>;
+  data?: {
+    access_token?: string;
+    user_id?: string;
+    user_name?: string;
+  };
+}
 
 export interface UpstoxSdkClientBundle {
   getHoldings(): Promise<UpstoxGetHoldingsResponse>;
@@ -199,6 +214,79 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
     }
   }
 
+  async loginWithTotp<T extends UpstoxCredentials>(credentials: T): Promise<T> {
+    const apiKey = credentials.apiKey?.trim();
+    const totpSecret = credentials.totpSecret?.trim();
+    const pin = credentials.pin?.trim();
+
+    if (!apiKey) {
+      throw new BrokerApiError('upstox', 'Upstox API Key is required for TOTP login.');
+    }
+    if (!totpSecret) {
+      throw new BrokerApiError('upstox', 'Upstox TOTP secret is required for TOTP login.');
+    }
+    if (!pin) {
+      throw new BrokerApiError('upstox', 'Upstox 6-digit login PIN is required for TOTP login.');
+    }
+    if (!/^\d{6}$/.test(pin)) {
+      throw new BrokerApiError('upstox', 'Upstox login PIN must be exactly 6 digits.');
+    }
+
+    const totpCode = generateTotp(totpSecret);
+
+    let response: Response;
+    try {
+      response = await fetch(UPSTOX_TOTP_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          'Content-Type': 'application/json',
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          totp: totpCode,
+          pin,
+        }),
+      });
+    } catch (err) {
+      throw new BrokerApiError(
+        'upstox',
+        `Upstox TOTP login request failed: ${(err as Error).message}`
+      );
+    }
+
+    const rawText = await response.text();
+    let data: UpstoxTotpTokenApiResponse = {};
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as UpstoxTotpTokenApiResponse;
+      } catch {
+        data = { message: rawText };
+      }
+    }
+
+    const accessToken = data.access_token || data.data?.access_token;
+    if (!response.ok || !accessToken) {
+      const apiMsg =
+        data.errors?.[0]?.message ||
+        data.message ||
+        `Upstox TOTP login failed with status ${response.status}.`;
+      throw new BrokerApiError('upstox', apiMsg, response.status || 400);
+    }
+
+    const now = new Date().toISOString();
+    return {
+      ...credentials,
+      enabled: true,
+      accessToken,
+      authCode: undefined,
+      userId: data.user_id || data.data?.user_id || credentials.userId,
+      userName: data.user_name || data.data?.user_name || credentials.userName,
+      lastRefreshedAt: now,
+      updatedAt: now,
+    };
+  }
+
   async fetchHoldings(credentials: UpstoxCredentials): Promise<BrokerHoldingRaw[]> {
     if (!credentials.accessToken) {
       throw new BrokerApiError('upstox', 'Upstox access token is required.');
@@ -312,12 +400,23 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
   }
 
   canRefresh(credentials: UpstoxCredentials): boolean {
-    return Boolean(credentials.apiKey && credentials.apiSecret && credentials.authCode);
+    return Boolean(
+      (credentials.apiKey && credentials.totpSecret && credentials.pin) ||
+        (credentials.apiKey && credentials.apiSecret && credentials.authCode)
+    );
   }
 
   async refreshSession<T extends UpstoxCredentials>(
     credentials: T
   ): Promise<RefreshResult<T>> {
+    if (credentials.apiKey && credentials.totpSecret && credentials.pin) {
+      const updatedCredentials = await this.loginWithTotp(credentials);
+      return {
+        refreshed: true,
+        updatedCredentials,
+      };
+    }
+
     if (credentials.authCode) {
       const updatedCredentials = await this.exchangeAuthCode(credentials, credentials.authCode);
       return {

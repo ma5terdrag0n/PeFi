@@ -8,7 +8,8 @@ import { afterEach, describe, it } from 'node:test';
 import type { Express } from 'express';
 import type { Connect } from 'kiteconnect';
 import { createApp } from '../src/app.js';
-import { BrokerTokenExpiredError } from '../src/brokers/types.js';
+import { generateTotp, normalizeTotpSecret } from '../src/brokers/totp.js';
+import { BrokerApiError, BrokerTokenExpiredError } from '../src/brokers/types.js';
 import { UpstoxAdapter } from '../src/brokers/upstox.js';
 import { ZerodhaAdapter } from '../src/brokers/zerodha.js';
 import { buildPortfolioSystemPrompt } from '../src/llm/types.js';
@@ -909,6 +910,218 @@ describe('UpstoxAdapter with upstox-js-sdk', () => {
       assert.equal(cbRes.body.accounts[0].userId, 'UP1234');
       assert.equal(cbRes.body.accounts[0].userName, 'Upstox Trader');
     } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('generates RFC 6238 TOTP codes and normalizes Base32 / otpauth secrets', () => {
+    const rfcSecret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    assert.equal(generateTotp(rfcSecret, 59_000), '287082');
+    assert.equal(generateTotp(rfcSecret, 1_111_111_109_000), '081804');
+
+    assert.equal(normalizeTotpSecret(' jbsw y3dp-ehpk 3pxp== '), 'JBSWY3DPEHPK3PXP');
+    assert.equal(
+      normalizeTotpSecret('otpauth://totp/Upstox:user?secret=jbswy3dpehpk3pxp&issuer=Upstox'),
+      'JBSWY3DPEHPK3PXP'
+    );
+    assert.throws(() => normalizeTotpSecret('invalid-1890!'), BrokerApiError);
+  });
+
+  it('supports Upstox TOTP automated login, auto-refresh on 401, and removing TOTP secret later', async () => {
+    const originalFetch = globalThis.fetch;
+    const dir = await createTempDir();
+    let totpCallCount = 0;
+    let currentExpectedToken = 'totp_token_1';
+    let holdingsCalls = 0;
+
+    globalThis.fetch = async (input, init) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+      assert.equal(url, 'https://api.upstox.com/v2/totp-login/authorization/token');
+      assert.equal(init?.method, 'POST');
+      const headers = init?.headers as Record<string, string>;
+      assert.equal(headers['x-api-key'], 'upstox_totp_api_key');
+
+      const parsedBody = JSON.parse(String(init?.body ?? '{}')) as {
+        totp?: string;
+        pin?: string;
+      };
+      assert.match(parsedBody.totp ?? '', /^\d{6}$/);
+      assert.equal(parsedBody.pin, '654321');
+
+      totpCallCount += 1;
+      currentExpectedToken = `totp_token_${totpCallCount}`;
+
+      return new Response(
+        JSON.stringify({
+          access_token: currentExpectedToken,
+          user_id: 'UP9999',
+          user_name: 'TOTP Trader',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    try {
+      const adapter = new UpstoxAdapter((accessToken) => ({
+        async getHoldings() {
+          holdingsCalls += 1;
+          // Simulate expired initial token on first sync to verify automatic TOTP refresh
+          if (accessToken === 'totp_token_1' && holdingsCalls === 1) {
+            throw { status: 401, message: 'Token expired' };
+          }
+          assert.equal(accessToken, currentExpectedToken);
+          return {
+            status: 'success',
+            data: [
+              {
+                isin: 'INE009A01021',
+                companyName: 'Infosys Ltd',
+                tradingSymbol: 'INFY',
+                quantity: 5,
+                t1Quantity: 0,
+                averagePrice: 1500,
+                lastPrice: 1700,
+              },
+            ],
+          };
+        },
+        async getMutualFundHoldings() {
+          return { status: 'success', data: [] };
+        },
+        async exchangeToken() {
+          return {};
+        },
+      }));
+
+      const store = new EncryptedStore(dir);
+      const portfolioService = new PortfolioService(store, new ZerodhaAdapter(), adapter);
+      const { app } = createApp({ store, portfolioService });
+
+      // Missing PIN when TOTP secret is given should return 400 and not save anything
+      const missingPinRes = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'upstox',
+          tag: 'Auto',
+          apiKey: 'upstox_totp_api_key',
+          totpSecret: 'JBSWY3DPEHPK3PXP',
+        },
+      });
+      assert.equal(missingPinRes.status, 400);
+      assert.ok(missingPinRes.body.error.includes('PIN'));
+
+      // Create Upstox account with TOTP secret + PIN (without apiSecret) -> auto-connects immediately
+      const createRes = await invokeApp<{
+        account: {
+          id: string;
+          connected: boolean;
+          hasApiKey: boolean;
+          hasApiSecret: boolean;
+          hasTotpSecret: boolean;
+          hasPin: boolean;
+          userId?: string;
+          userName?: string;
+        };
+      }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'upstox',
+          tag: 'Auto',
+          apiKey: 'upstox_totp_api_key',
+          totpSecret: 'jbsw y3dp ehpk 3pxp',
+          pin: '654321',
+        },
+      });
+      assert.equal(createRes.status, 201);
+      assert.equal(totpCallCount, 1);
+      assert.equal(createRes.body.account.connected, true);
+      assert.equal(createRes.body.account.hasApiKey, true);
+      assert.equal(createRes.body.account.hasApiSecret, false);
+      assert.equal(createRes.body.account.hasTotpSecret, true);
+      assert.equal(createRes.body.account.hasPin, true);
+      assert.equal(createRes.body.account.userId, 'UP9999');
+      assert.equal(createRes.body.account.userName, 'TOTP Trader');
+
+      // Secrets must be encrypted on disk and never appear in plaintext
+      const rawDisk = await fs.readFile(path.join(dir, 'store.enc.json'), 'utf8');
+      assert.equal(rawDisk.includes('JBSWY3DPEHPK3PXP'), false);
+      assert.equal(rawDisk.includes('654321'), false);
+      assert.equal(rawDisk.includes('totp_token_1'), false);
+
+      // Sync portfolio: first call hits 401, triggers automatic TOTP refresh (call #2), and succeeds
+      const syncRes = await invokeApp<{
+        holdings: Array<{ symbol: string; quantity: number }>;
+        brokerStatuses: Array<{ status: string }>;
+      }>(app, {
+        method: 'POST',
+        path: '/api/portfolio/sync',
+      });
+      assert.equal(syncRes.status, 200);
+      assert.equal(totpCallCount, 2);
+      assert.equal(syncRes.body.holdings.length, 1);
+      assert.equal(syncRes.body.holdings[0].symbol, 'INFY');
+      assert.equal(syncRes.body.brokerStatuses[0].status, 'ok');
+
+      // Explicit refresh endpoint also uses TOTP login (call #3)
+      const accountId = createRes.body.account.id;
+      const refreshRes = await invokeApp<{ refreshedAt: string }>(app, {
+        method: 'POST',
+        path: `/api/settings/accounts/${accountId}/refresh`,
+      });
+      assert.equal(refreshRes.status, 200);
+      assert.equal(totpCallCount, 3);
+      assert.ok(refreshRes.body.refreshedAt);
+
+      // Remove TOTP secret later and configure apiSecret to fall back to OAuth login
+      const removeTotpRes = await invokeApp<{
+        account: {
+          hasTotpSecret: boolean;
+          hasPin: boolean;
+          hasApiSecret: boolean;
+          connected: boolean;
+        };
+      }>(app, {
+        method: 'PUT',
+        path: `/api/settings/accounts/${accountId}`,
+        body: {
+          removeTotpSecret: true,
+          apiSecret: 'upstox_oauth_secret',
+          redirectUri: 'http://localhost:5173/settings',
+        },
+      });
+      assert.equal(removeTotpRes.status, 200);
+      assert.equal(removeTotpRes.body.account.hasTotpSecret, false);
+      assert.equal(removeTotpRes.body.account.hasPin, false);
+      assert.equal(removeTotpRes.body.account.hasApiSecret, true);
+      assert.equal(removeTotpRes.body.account.connected, true);
+
+      // Existing OAuth login URL flow works after removing TOTP secret
+      const loginUrlRes = await invokeApp<{ loginUrl: string }>(app, {
+        method: 'GET',
+        path: `/api/settings/accounts/${accountId}/login-url`,
+      });
+      assert.equal(loginUrlRes.status, 200);
+      assert.ok(
+        loginUrlRes.body.loginUrl.startsWith(
+          'https://api.upstox.com/v2/login/authorization/dialog?'
+        )
+      );
+
+      // Refresh endpoint now rejects since TOTP secret was removed and no authCode exists
+      const refreshAfterRemove = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: `/api/settings/accounts/${accountId}/refresh`,
+      });
+      assert.equal(refreshAfterRemove.status, 400);
+    } finally {
+      globalThis.fetch = originalFetch;
       await fs.rm(dir, { recursive: true, force: true });
     }
   });

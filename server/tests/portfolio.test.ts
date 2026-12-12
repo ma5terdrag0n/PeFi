@@ -1126,6 +1126,247 @@ describe('UpstoxAdapter with upstox-js-sdk', () => {
     }
   });
 
+  it('supports Zerodha TOTP automated login, auto-refresh on TokenException, and removing TOTP secret later', async () => {
+    const originalFetch = globalThis.fetch;
+    const dir = await createTempDir();
+    let totpLoginCount = 0;
+    let currentExpectedToken = '';
+    let holdingsCalls = 0;
+
+    globalThis.fetch = async (input, init) => {
+      const url =
+        typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.toString()
+            : input.url;
+
+      if (url === 'https://kite.zerodha.com/api/login') {
+        assert.equal(init?.method, 'POST');
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        assert.equal(params.get('user_id'), 'AB1234');
+        assert.equal(params.get('password'), 'kite_pass_secret');
+        return new Response(
+          JSON.stringify({ status: 'success', data: { request_id: 'req_id_1' } }),
+          {
+            status: 200,
+            headers: {
+              'Content-Type': 'application/json',
+              'Set-Cookie': 'kf_session=sess_abc; Path=/; HttpOnly',
+            },
+          }
+        );
+      }
+
+      if (url === 'https://kite.zerodha.com/api/twofa') {
+        assert.equal(init?.method, 'POST');
+        const headers = init?.headers as Record<string, string>;
+        assert.ok(headers.Cookie?.includes('kf_session=sess_abc'));
+        const params = new URLSearchParams(String(init?.body ?? ''));
+        assert.equal(params.get('user_id'), 'AB1234');
+        assert.equal(params.get('request_id'), 'req_id_1');
+        assert.equal(params.get('twofa_type'), 'totp');
+        assert.equal(params.get('skip_session'), 'true');
+        assert.match(params.get('twofa_value') ?? '', /^\d{6}$/);
+        return new Response(JSON.stringify({ status: 'success' }), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'Set-Cookie': 'enctoken=enc_xyz; Path=/',
+          },
+        });
+      }
+
+      if (url === 'https://kite.trade/connect/login?v=3&api_key=kite_totp_key') {
+        assert.equal(init?.method, 'GET');
+        assert.equal(init?.redirect, 'manual');
+        const headers = init?.headers as Record<string, string>;
+        assert.ok(headers.Cookie?.includes('enctoken=enc_xyz'));
+        totpLoginCount += 1;
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: `http://localhost:5173/settings?status=success&request_token=req_tok_totp_${totpLoginCount}`,
+          },
+        });
+      }
+
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    try {
+      let clientToken = '';
+      const adapter = new ZerodhaAdapter(
+        () =>
+          ({
+            setAccessToken(token: string) {
+              clientToken = token;
+            },
+            setSessionExpiryHook() {},
+            getLoginURL() {
+              return 'https://kite.trade/connect/login?v=3&api_key=kite_totp_key';
+            },
+            async generateSession(requestToken: string, apiSecret: string) {
+              assert.equal(requestToken, `req_tok_totp_${totpLoginCount}`);
+              assert.equal(apiSecret, 'kite_totp_secret');
+              currentExpectedToken = `kite_totp_token_${totpLoginCount}`;
+              return {
+                access_token: currentExpectedToken,
+                user_id: 'AB1234',
+                user_name: 'Zerodha TOTP Trader',
+              };
+            },
+            async getHoldings() {
+              holdingsCalls += 1;
+              if (clientToken === 'kite_totp_token_1' && holdingsCalls === 1) {
+                throw { error_type: 'TokenException', message: 'Session expired' };
+              }
+              assert.equal(clientToken, currentExpectedToken);
+              return [
+                {
+                  tradingsymbol: 'HDFCBANK',
+                  isin: 'INE040A01034',
+                  quantity: 8,
+                  average_price: 1500,
+                  last_price: 1750,
+                },
+              ];
+            },
+            async getMFHoldings() {
+              return [];
+            },
+          }) as unknown as Connect
+      );
+
+      const store = new EncryptedStore(dir);
+      const portfolioService = new PortfolioService(store, adapter);
+      const { app } = createApp({ store, portfolioService });
+
+      const missingPasswordRes = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'zerodha',
+          tag: 'Auto',
+          apiKey: 'kite_totp_key',
+          apiSecret: 'kite_totp_secret',
+          userId: 'AB1234',
+          totpSecret: 'JBSWY3DPEHPK3PXP',
+        },
+      });
+      assert.equal(missingPasswordRes.status, 400);
+      assert.ok(missingPasswordRes.body.error.includes('Password'));
+
+      const missingUserIdRes = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'zerodha',
+          tag: 'Auto',
+          apiKey: 'kite_totp_key',
+          apiSecret: 'kite_totp_secret',
+          password: 'kite_pass_secret',
+          totpSecret: 'JBSWY3DPEHPK3PXP',
+        },
+      });
+      assert.equal(missingUserIdRes.status, 400);
+      assert.ok(missingUserIdRes.body.error.includes('User ID'));
+
+      const createRes = await invokeApp<{
+        account: {
+          id: string;
+          connected: boolean;
+          hasApiKey: boolean;
+          hasApiSecret: boolean;
+          hasTotpSecret: boolean;
+          hasPassword: boolean;
+          userId?: string;
+          userName?: string;
+        };
+      }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'zerodha',
+          tag: 'Auto',
+          apiKey: 'kite_totp_key',
+          apiSecret: 'kite_totp_secret',
+          userId: 'AB1234',
+          password: 'kite_pass_secret',
+          totpSecret: 'jbsw y3dp ehpk 3pxp',
+        },
+      });
+      assert.equal(createRes.status, 201);
+      assert.equal(totpLoginCount, 1);
+      assert.equal(createRes.body.account.connected, true);
+      assert.equal(createRes.body.account.hasApiKey, true);
+      assert.equal(createRes.body.account.hasApiSecret, true);
+      assert.equal(createRes.body.account.hasTotpSecret, true);
+      assert.equal(createRes.body.account.hasPassword, true);
+      assert.equal(createRes.body.account.userId, 'AB1234');
+      assert.equal(createRes.body.account.userName, 'Zerodha TOTP Trader');
+
+      const rawDisk = await fs.readFile(path.join(dir, 'store.enc.json'), 'utf8');
+      assert.equal(rawDisk.includes('JBSWY3DPEHPK3PXP'), false);
+      assert.equal(rawDisk.includes('kite_pass_secret'), false);
+      assert.equal(rawDisk.includes('kite_totp_token_1'), false);
+
+      // Sync portfolio: TokenException on call #1 triggers automatic TOTP re-login (call #2)
+      const syncRes = await invokeApp<{
+        holdings: Array<{ symbol: string; quantity: number }>;
+        brokerStatuses: Array<{ status: string }>;
+      }>(app, {
+        method: 'POST',
+        path: '/api/portfolio/sync',
+      });
+      assert.equal(syncRes.status, 200);
+      assert.equal(totpLoginCount, 2);
+      assert.equal(syncRes.body.holdings.length, 1);
+      assert.equal(syncRes.body.holdings[0].symbol, 'HDFCBANK');
+      assert.equal(syncRes.body.brokerStatuses[0].status, 'ok');
+
+      // Explicit refresh endpoint also uses Zerodha TOTP login (call #3)
+      const accountId = createRes.body.account.id;
+      const refreshRes = await invokeApp<{ refreshedAt: string }>(app, {
+        method: 'POST',
+        path: `/api/settings/accounts/${accountId}/refresh`,
+      });
+      assert.equal(refreshRes.status, 200);
+      assert.equal(totpLoginCount, 3);
+      assert.ok(refreshRes.body.refreshedAt);
+
+      // Removing TOTP secret clears password + TOTP secret while preserving OAuth login
+      const removeTotpRes = await invokeApp<{
+        account: {
+          hasTotpSecret: boolean;
+          hasPassword: boolean;
+          hasApiSecret: boolean;
+          connected: boolean;
+        };
+      }>(app, {
+        method: 'PUT',
+        path: `/api/settings/accounts/${accountId}`,
+        body: {
+          removeTotpSecret: true,
+        },
+      });
+      assert.equal(removeTotpRes.status, 200);
+      assert.equal(removeTotpRes.body.account.hasTotpSecret, false);
+      assert.equal(removeTotpRes.body.account.hasPassword, false);
+      assert.equal(removeTotpRes.body.account.hasApiSecret, true);
+      assert.equal(removeTotpRes.body.account.connected, true);
+
+      const refreshAfterRemove = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: `/api/settings/accounts/${accountId}/refresh`,
+      });
+      assert.equal(refreshAfterRemove.status, 400);
+    } finally {
+      globalThis.fetch = originalFetch;
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('preserves previously fetched holdings and lastFetchedAt when broker login or sync fails', async () => {
     const dir = await createTempDir();
     let zerodhaShouldFail = false;

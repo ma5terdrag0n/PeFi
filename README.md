@@ -98,14 +98,22 @@ Go to **Settings** (`/settings`) in the left sidebar to configure your accounts 
 <details>
 <summary><strong>1. Connect Zerodha Kite Connect (Equities + Coin Mutual Funds)</strong></summary>
 
+PeFi supports two ways to authenticate Zerodha accounts:
+
+#### Option A: Standard OAuth Login
 1. In your [Kite Developer Console](https://developers.kite.trade/) app, set the **Redirect URL** to:
    ```text
    http://localhost:5173/settings
    ```
 2. In PeFi **Settings**, click **Add Broker API** and select **Zerodha Kite**.
-3. Give the account a unique **Account Tag** (e.g., `Personal`, `Mom`), enter your **API Key** and **API Secret**, and click **Login with Zerodha Kite**.
+3. Give the account a unique **Account Tag** (e.g., `Personal`, `Mom`), enter your **API Key** and **API Secret**, and click **Save & Login with Kite**.
 4. Sign in on Kite — you'll be redirected back to PeFi, where the backend exchanges the `request_token` for an encrypted `access_token`.
-5. *Optional*: Expand the advanced section in the modal to paste a `request_token` or `access_token` manually.
+
+#### Option B: Automated TOTP + Password Login (Optional)
+1. When adding or editing a Zerodha account, enter your **API Key**, **API Secret**, **Kite User ID**, **Kite Password**, and Base32 **TOTP Secret** (or `otpauth://` secret).
+2. PeFi generates TOTP codes locally (`server/src/brokers/totp.ts`), completes the Kite login/2FA handshake to obtain a `request_token`, exchanges it for an `access_token`, and auto-refreshes expired sessions without a manual browser login. You can remove the saved TOTP secret anytime from the account editor.
+
+*Optional*: Expand the advanced section in the modal to paste a `request_token` or `access_token` manually.
 
 </details>
 

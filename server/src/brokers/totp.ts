@@ -1,16 +1,22 @@
 import crypto from 'node:crypto';
+import type { BrokerId } from '../types/index.js';
 import { BrokerApiError } from './types.js';
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function brokerDisplayName(broker: BrokerId): string {
+  return broker === 'zerodha' ? 'Zerodha' : broker === 'upstox' ? 'Upstox' : 'Broker';
+}
 
 /**
  * Extracts a Base32 TOTP secret from either a raw secret string or an `otpauth://` URI,
  * normalizing whitespace, hyphens, casing, and padding.
  */
-export function normalizeTotpSecret(rawSecret: string): string {
+export function normalizeTotpSecret(rawSecret: string, broker: BrokerId = 'upstox'): string {
+  const label = brokerDisplayName(broker);
   let candidate = rawSecret.trim();
   if (!candidate) {
-    throw new BrokerApiError('upstox', 'Upstox TOTP secret cannot be empty.');
+    throw new BrokerApiError(broker, `${label} TOTP secret cannot be empty.`);
   }
 
   if (candidate.toLowerCase().startsWith('otpauth://')) {
@@ -18,32 +24,32 @@ export function normalizeTotpSecret(rawSecret: string): string {
       const parsed = new URL(candidate);
       const uriSecret = parsed.searchParams.get('secret')?.trim();
       if (!uriSecret) {
-        throw new BrokerApiError('upstox', 'otpauth:// URI does not contain a secret parameter.');
+        throw new BrokerApiError(broker, 'otpauth:// URI does not contain a secret parameter.');
       }
       candidate = uriSecret;
     } catch (err) {
       if (err instanceof BrokerApiError) throw err;
-      throw new BrokerApiError('upstox', 'Invalid otpauth:// URI for TOTP secret.');
+      throw new BrokerApiError(broker, 'Invalid otpauth:// URI for TOTP secret.');
     }
   }
 
   const normalized = candidate.replace(/[\s-]+/g, '').replace(/=+$/g, '').toUpperCase();
   if (!normalized || !/^[A-Z2-7]+$/.test(normalized)) {
     throw new BrokerApiError(
-      'upstox',
+      broker,
       'Invalid TOTP secret. Please provide a valid Base32 secret (A-Z, 2-7).'
     );
   }
 
   // Ensure the Base32 string decodes to at least 1 byte.
-  decodeBase32(normalized);
+  decodeBase32(normalized, broker);
   return normalized;
 }
 
-export function decodeBase32(input: string): Buffer {
+export function decodeBase32(input: string, broker: BrokerId = 'upstox'): Buffer {
   const clean = input.replace(/[\s-]+/g, '').replace(/=+$/g, '').toUpperCase();
   if (!clean) {
-    throw new BrokerApiError('upstox', 'TOTP secret cannot be empty.');
+    throw new BrokerApiError(broker, 'TOTP secret cannot be empty.');
   }
 
   let bits = 0;
@@ -54,7 +60,7 @@ export function decodeBase32(input: string): Buffer {
     const idx = BASE32_ALPHABET.indexOf(ch);
     if (idx === -1) {
       throw new BrokerApiError(
-        'upstox',
+        broker,
         'Invalid TOTP secret. Please provide a valid Base32 secret (A-Z, 2-7).'
       );
     }
@@ -68,7 +74,7 @@ export function decodeBase32(input: string): Buffer {
   }
 
   if (bytes.length === 0) {
-    throw new BrokerApiError('upstox', 'TOTP secret is too short.');
+    throw new BrokerApiError(broker, 'TOTP secret is too short.');
   }
 
   return Buffer.from(bytes);
@@ -77,8 +83,13 @@ export function decodeBase32(input: string): Buffer {
 /**
  * Generates a 6-digit RFC 6238 TOTP code (HMAC-SHA1, 30-second step).
  */
-export function generateTotp(secret: string, timestampMs = Date.now(), stepSeconds = 30): string {
-  const key = decodeBase32(secret);
+export function generateTotp(
+  secret: string,
+  timestampMs = Date.now(),
+  stepSeconds = 30,
+  broker: BrokerId = 'upstox'
+): string {
+  const key = decodeBase32(secret, broker);
   const counter = Math.floor(timestampMs / 1000 / stepSeconds);
 
   const counterBuf = Buffer.alloc(8);

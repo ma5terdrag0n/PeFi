@@ -38,6 +38,8 @@ export interface BrokerAccountPayload {
   authCode?: string;
   totpSecret?: string;
   pin?: string;
+  userId?: string;
+  password?: string;
   removeTotpSecret?: boolean;
 }
 

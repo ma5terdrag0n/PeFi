@@ -13,6 +13,8 @@ export interface ZerodhaCredentials {
   apiKey: string;
   apiSecret?: string;
   accessToken: string;
+  password?: string;
+  totpSecret?: string;
   refreshToken?: string;
   requestToken?: string;
   userId?: string;
@@ -208,6 +210,7 @@ export interface MaskedBrokerAccount {
   hasRefreshToken: boolean;
   hasTotpSecret: boolean;
   hasPin: boolean;
+  hasPassword: boolean;
   apiKeyMasked?: string;
   accessTokenMasked?: string;
   redirectUri?: string;

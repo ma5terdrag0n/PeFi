@@ -89,6 +89,7 @@ export interface MaskedBrokerAccount {
   hasRefreshToken: boolean;
   hasTotpSecret: boolean;
   hasPin: boolean;
+  hasPassword: boolean;
   apiKeyMasked?: string;
   accessTokenMasked?: string;
   redirectUri?: string;

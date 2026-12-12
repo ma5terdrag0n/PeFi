@@ -37,8 +37,9 @@ export function buildMaskedAccount(acct: StoredBrokerAccount): MaskedBrokerAccou
     hasApiSecret: Boolean(acct.apiSecret),
     hasAccessToken: Boolean(acct.accessToken),
     hasRefreshToken: Boolean(acct.refreshToken),
-    hasTotpSecret: acct.broker === 'upstox' ? Boolean(acct.totpSecret) : false,
+    hasTotpSecret: Boolean(acct.totpSecret),
     hasPin: acct.broker === 'upstox' ? Boolean(acct.pin) : false,
+    hasPassword: acct.broker === 'zerodha' ? Boolean(acct.password) : false,
     apiKeyMasked: maskSecret(acct.apiKey),
     accessTokenMasked: maskSecret(acct.accessToken),
     redirectUri: acct.broker === 'upstox' ? acct.redirectUri : undefined,
@@ -153,6 +154,79 @@ function resolveUpstoxCredentials(params: {
   };
 }
 
+function resolveZerodhaCredentials(params: {
+  apiKey?: string;
+  apiSecret?: string;
+  accessToken?: string;
+  userId?: string;
+  password?: string;
+  totpSecret?: string;
+  removeTotpSecret?: boolean;
+}): {
+  apiKey: string;
+  apiSecret?: string;
+  accessToken: string;
+  userId?: string;
+  password?: string;
+  totpSecret?: string;
+} {
+  const apiKey = params.apiKey?.trim() ?? '';
+  if (!apiKey) {
+    throw new HttpValidationError(400, 'Zerodha API Key is required.');
+  }
+
+  const removeTotp = params.removeTotpSecret === true;
+  const totpSecret = removeTotp
+    ? undefined
+    : params.totpSecret
+      ? normalizeTotpSecret(params.totpSecret, 'zerodha')
+      : undefined;
+  const password = removeTotp ? undefined : params.password;
+  const userId = params.userId?.trim() || undefined;
+
+  if (totpSecret && !password) {
+    throw new HttpValidationError(
+      400,
+      'Zerodha Password is required when TOTP Secret is provided.'
+    );
+  }
+  if (password && !totpSecret) {
+    throw new HttpValidationError(
+      400,
+      'Zerodha TOTP Secret is required when Password is provided.'
+    );
+  }
+  if (totpSecret && !userId) {
+    throw new HttpValidationError(
+      400,
+      'Zerodha User ID is required when TOTP Secret is provided.'
+    );
+  }
+  if ((totpSecret || password) && !params.apiSecret) {
+    throw new HttpValidationError(
+      400,
+      'Zerodha API Secret is required for TOTP login.'
+    );
+  }
+
+  const accessToken = params.accessToken ?? '';
+  if (!accessToken && !params.apiSecret) {
+    throw new HttpValidationError(
+      400,
+      'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
+    );
+  }
+
+  return {
+    apiKey,
+    apiSecret: params.apiSecret,
+    accessToken,
+    userId,
+    password,
+    totpSecret,
+  };
+}
+
 const createAccountSchema = z.object({
   broker: z.enum(['zerodha', 'upstox']),
   tag: z.string().trim().min(1, 'Account tag is required').max(40, 'Tag must be 40 characters or fewer'),
@@ -166,6 +240,8 @@ const createAccountSchema = z.object({
   authCode: z.string().trim().optional(),
   totpSecret: z.string().trim().optional(),
   pin: z.string().trim().optional(),
+  userId: z.string().trim().optional(),
+  password: z.string().optional(),
 });
 
 const updateAccountSchema = z.object({
@@ -185,6 +261,8 @@ const updateAccountSchema = z.object({
   authCode: z.string().trim().optional(),
   totpSecret: z.string().trim().optional(),
   pin: z.string().trim().optional(),
+  userId: z.string().trim().optional(),
+  password: z.string().optional(),
   removeTotpSecret: z.boolean().optional(),
 });
 
@@ -270,35 +348,47 @@ export function createSettingsRouter(
           });
         }
       } else {
+        const creds = resolveZerodhaCredentials({
+          apiKey: body.apiKey,
+          apiSecret: body.apiSecret || undefined,
+          accessToken: body.accessToken ?? '',
+          userId: body.userId || undefined,
+          password: body.password || undefined,
+          totpSecret: body.totpSecret || undefined,
+        });
+
+        const snapshot = await store.read();
+        ensureUniqueTag(snapshot.brokerAccounts, 'zerodha', body.tag);
+
+        let account: ZerodhaAccount = {
+          id,
+          broker: 'zerodha',
+          tag: body.tag,
+          enabled: body.enabled ?? true,
+          apiKey: creds.apiKey,
+          apiSecret: creds.apiSecret,
+          accessToken: creds.accessToken,
+          userId: creds.userId,
+          password: creds.password,
+          totpSecret: creds.totpSecret,
+          refreshToken: body.refreshToken || undefined,
+          requestToken: body.requestToken || undefined,
+          updatedAt: now,
+        };
+
+        if (
+          creds.totpSecret &&
+          creds.password &&
+          creds.userId &&
+          creds.apiSecret &&
+          !creds.accessToken
+        ) {
+          account = await portfolioService.loginZerodhaWithTotp(account);
+          account.enabled = body.enabled ?? true;
+        }
+
         await store.update((current) => {
-          ensureUniqueTag(current.brokerAccounts, body.broker, body.tag);
-
-          const apiKey = body.apiKey ?? '';
-          const accessToken = body.accessToken ?? '';
-          const apiSecret = body.apiSecret || undefined;
-
-          if (!apiKey) {
-            throw new HttpValidationError(400, 'Zerodha API Key is required.');
-          }
-          if (!accessToken && !apiSecret) {
-            throw new HttpValidationError(
-              400,
-              'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
-            );
-          }
-
-          const account: ZerodhaAccount = {
-            id,
-            broker: 'zerodha',
-            tag: body.tag,
-            enabled: body.enabled ?? true,
-            apiKey,
-            apiSecret,
-            accessToken,
-            refreshToken: body.refreshToken || undefined,
-            requestToken: body.requestToken || undefined,
-            updatedAt: now,
-          };
+          ensureUniqueTag(current.brokerAccounts, 'zerodha', body.tag);
           createdAccount = account;
 
           return {
@@ -308,7 +398,7 @@ export function createSettingsRouter(
           };
         });
 
-        if (body.requestToken) {
+        if (body.requestToken && !creds.totpSecret) {
           await portfolioService.completeAccountLogin(id, { requestToken: body.requestToken });
         }
       }
@@ -349,29 +439,30 @@ export function createSettingsRouter(
       ensureUniqueTag(snapshot.brokerAccounts, existing.broker, nextTag, accountId);
 
       if (existing.broker === 'zerodha') {
-        const apiKey = body.apiKey || existing.apiKey;
-        const accessToken = body.accessToken || existing.accessToken;
-        const apiSecret = body.apiSecret || existing.apiSecret;
+        const removeTotp = body.removeTotpSecret === true;
         const refreshToken = body.refreshToken || existing.refreshToken;
         const requestToken = body.requestToken || existing.requestToken;
 
-        if (!apiKey) {
-          throw new HttpValidationError(400, 'Zerodha API Key is required.');
-        }
-        if (!accessToken && !apiSecret) {
-          throw new HttpValidationError(
-            400,
-            'Provide your Zerodha API Secret (to log in via Kite) or a direct Access Token.'
-          );
-        }
+        const creds = resolveZerodhaCredentials({
+          apiKey: body.apiKey || existing.apiKey,
+          apiSecret: body.apiSecret || existing.apiSecret,
+          accessToken: body.accessToken || existing.accessToken,
+          userId: body.userId || existing.userId,
+          password: body.password || existing.password,
+          totpSecret: body.totpSecret || existing.totpSecret,
+          removeTotpSecret: removeTotp,
+        });
 
-        updatedAccount = {
+        let candidate: ZerodhaAccount = {
           ...existing,
           tag: nextTag,
           enabled: body.enabled ?? existing.enabled,
-          apiKey,
-          apiSecret,
-          accessToken,
+          apiKey: creds.apiKey,
+          apiSecret: creds.apiSecret,
+          accessToken: creds.accessToken,
+          userId: creds.userId,
+          password: creds.password,
+          totpSecret: creds.totpSecret,
           refreshToken,
           requestToken,
           updatedAt: now,
@@ -379,6 +470,42 @@ export function createSettingsRouter(
             ? { lastLoginError: undefined, lastLoginErrorAt: undefined }
             : {}),
         };
+
+        const userIdChanged = Boolean(body.userId && body.userId !== existing.userId);
+        const totpInputsChanged =
+          !removeTotp &&
+          Boolean(
+            body.totpSecret ||
+              body.password ||
+              (userIdChanged && creds.totpSecret && creds.password)
+          );
+        const shouldTotpLogin =
+          !removeTotp &&
+          !body.accessToken &&
+          Boolean(
+            creds.apiKey &&
+              creds.apiSecret &&
+              creds.userId &&
+              creds.password &&
+              creds.totpSecret
+          ) &&
+          (!creds.accessToken || totpInputsChanged);
+
+        if (shouldTotpLogin) {
+          try {
+            candidate = await portfolioService.loginZerodhaWithTotp(candidate);
+            candidate.enabled = body.enabled ?? existing.enabled;
+            candidate.lastLoginError = undefined;
+            candidate.lastLoginErrorAt = undefined;
+          } catch (loginErr) {
+            const msg =
+              loginErr instanceof Error ? loginErr.message : 'Zerodha TOTP login failed.';
+            await portfolioService.recordAccountLoginFailure(accountId, msg);
+            throw loginErr;
+          }
+        }
+
+        updatedAccount = candidate;
       } else {
         const removeTotp = body.removeTotpSecret === true;
         const refreshToken = body.refreshToken || existing.refreshToken;
@@ -451,7 +578,11 @@ export function createSettingsRouter(
         };
       });
 
-      if (updatedAccount.broker === 'zerodha' && body.requestToken) {
+      if (
+        updatedAccount.broker === 'zerodha' &&
+        body.requestToken &&
+        !(updatedAccount.totpSecret && updatedAccount.password && updatedAccount.userId)
+      ) {
         try {
           await portfolioService.completeAccountLogin(accountId, {
             requestToken: body.requestToken,

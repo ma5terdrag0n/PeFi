@@ -20,6 +20,7 @@ import type {
   PortfolioSnapshot,
   StoredBrokerAccount,
   UpstoxCredentials,
+  ZerodhaCredentials,
 } from '../types/index.js';
 
 export function aggregateHoldings(rawHoldings: BrokerHoldingRaw[]): AggregatedHolding[] {
@@ -290,8 +291,10 @@ export class PortfolioService {
     for (const acct of data.brokerAccounts) {
       const canAutoAuthUpstox =
         acct.broker === 'upstox' && Boolean(acct.apiKey && acct.totpSecret && acct.pin);
+      const canAutoAuthZerodha =
+        acct.broker === 'zerodha' && this.zerodha.hasTotpCredentials(acct);
       const hasCached = Boolean(this.getCachedAccountHoldings(data, acct)?.holdings.length);
-      if (acct.enabled && (acct.accessToken || canAutoAuthUpstox || hasCached)) {
+      if (acct.enabled && (acct.accessToken || canAutoAuthUpstox || canAutoAuthZerodha || hasCached)) {
         brokerSet.add(acct.broker);
         tagSet.add(acct.tag);
         connectedAccounts.push({
@@ -412,6 +415,10 @@ export class PortfolioService {
 
   async loginUpstoxWithTotp<T extends UpstoxCredentials>(credentials: T): Promise<T> {
     return this.upstox.loginWithTotp(credentials);
+  }
+
+  async loginZerodhaWithTotp<T extends ZerodhaCredentials>(credentials: T): Promise<T> {
+    return this.zerodha.loginWithTotp(credentials);
   }
 
   async completeAccountLogin(
@@ -676,10 +683,13 @@ export class PortfolioService {
 
     for (const acct of data.brokerAccounts) {
       if (!acct.enabled) continue;
-      const canAutoAuthUpstox = acct.broker === 'upstox' && this.upstox.canRefresh(acct);
+      const canAutoAuth =
+        acct.broker === 'upstox'
+          ? this.upstox.canRefresh(acct)
+          : this.zerodha.hasTotpCredentials(acct);
       const cached = this.getCachedAccountHoldings(data, acct);
 
-      if (!acct.accessToken && !canAutoAuthUpstox) {
+      if (!acct.accessToken && !canAutoAuth) {
         if (!cached) continue;
         allRaw.push(...cached.holdings);
         brokerStatuses.push({

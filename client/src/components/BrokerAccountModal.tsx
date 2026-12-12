@@ -32,6 +32,8 @@ export function BrokerAccountModal({
   const [authCode, setAuthCode] = useState('');
   const [totpSecret, setTotpSecret] = useState('');
   const [pin, setPin] = useState('');
+  const [userId, setUserId] = useState(account?.userId ?? '');
+  const [password, setPassword] = useState('');
   const [removeTotpSecret, setRemoveTotpSecret] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -45,6 +47,7 @@ export function BrokerAccountModal({
       setTag(account.tag);
       setEnabled(account.enabled);
       setRedirectUri(account.redirectUri ?? defaultRedirectUri);
+      setUserId(account.userId ?? '');
       setRemoveTotpSecret(false);
     }
   }, [account, defaultRedirectUri]);
@@ -55,11 +58,11 @@ export function BrokerAccountModal({
   const hasApiSecret = Boolean(apiSecret.trim() || (mode === 'edit' && account?.hasApiSecret));
   const hasSavedTotp =
     mode === 'edit' &&
-    effectiveBroker === 'upstox' &&
-    Boolean(account?.hasTotpSecret && account?.hasPin) &&
-    !removeTotpSecret;
+    !removeTotpSecret &&
+    (effectiveBroker === 'upstox'
+      ? Boolean(account?.hasTotpSecret && account?.hasPin)
+      : Boolean(account?.hasTotpSecret && account?.hasPassword && account?.userId));
   const hasTotpConfigured =
-    effectiveBroker === 'upstox' &&
     !removeTotpSecret &&
     (Boolean(totpSecret.trim()) || hasSavedTotp);
   const canOAuthLogin = hasApiKey && hasApiSecret && !hasTotpConfigured;
@@ -76,6 +79,13 @@ export function BrokerAccountModal({
 
     if (effectiveBroker === 'zerodha') {
       payload.requestToken = requestToken.trim() || undefined;
+      if (mode === 'edit' && removeTotpSecret) {
+        payload.removeTotpSecret = true;
+      } else {
+        payload.userId = userId.trim() || undefined;
+        payload.password = password || undefined;
+        payload.totpSecret = totpSecret.trim() || undefined;
+      }
     } else {
       payload.redirectUri = redirectUri.trim() || undefined;
       payload.authCode = authCode.trim() || undefined;
@@ -110,6 +120,28 @@ export function BrokerAccountModal({
       }
       if (pin.trim() && !/^\d{6}$/.test(pin.trim())) {
         throw new Error('Upstox login PIN must be exactly 6 digits.');
+      }
+    }
+
+    if (effectiveBroker === 'zerodha' && !removeTotpSecret) {
+      const nextHasTotp = Boolean(totpSecret.trim() || (mode === 'edit' && account?.hasTotpSecret));
+      const nextHasPassword = Boolean(password || (mode === 'edit' && account?.hasPassword));
+      const nextHasUserId = Boolean(userId.trim() || (mode === 'edit' && account?.userId));
+      const wantsTotp = Boolean(totpSecret.trim() || password);
+
+      if (wantsTotp || (nextHasTotp && nextHasPassword)) {
+        if (!hasApiSecret) {
+          throw new Error('Zerodha API Secret is required for TOTP login.');
+        }
+        if (!nextHasUserId) {
+          throw new Error('Please enter your Zerodha User ID for TOTP login.');
+        }
+        if (!nextHasPassword) {
+          throw new Error('Please enter your Zerodha Kite password along with the TOTP secret.');
+        }
+        if (!nextHasTotp) {
+          throw new Error('Please enter your Zerodha Base32 TOTP secret along with the password.');
+        }
       }
     }
 
@@ -332,7 +364,9 @@ export function BrokerAccountModal({
                   ? 'Enter new API secret to replace saved value'
                   : effectiveBroker === 'upstox' && hasTotpConfigured
                     ? 'Optional when using TOTP login (required for OAuth)'
-                    : 'Required for OAuth login flow'
+                    : effectiveBroker === 'zerodha'
+                      ? 'Required for Kite login & token exchange'
+                      : 'Required for OAuth login flow'
               }
               className={inputClass}
             />
@@ -451,13 +485,131 @@ export function BrokerAccountModal({
           )}
 
           {effectiveBroker === 'zerodha' && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-500 dark:border-slate-800/80 dark:bg-slate-950/40 dark:text-slate-400">
-              Set your Kite app Redirect URL to{' '}
-              <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                {defaultRedirectUri}
-              </code>
-              , then click <strong>Save &amp; Login</strong> (or paste a direct Access Token below).
-            </div>
+            <>
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800/80 dark:bg-slate-950/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                      Automated TOTP Login (Optional)
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      Provide your Kite User ID, password, and Base32 TOTP secret (along with API
+                      Key &amp; Secret) to generate &amp; auto-refresh sessions without browser
+                      login. Leave blank to use the standard Kite OAuth flow.
+                    </p>
+                  </div>
+                  {mode === 'edit' && account?.hasTotpSecret && !removeTotpSecret && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRemoveTotpSecret(true);
+                        setTotpSecret('');
+                        setPassword('');
+                      }}
+                      className="rounded-lg border border-rose-500/30 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
+                    >
+                      Remove TOTP secret
+                    </button>
+                  )}
+                </div>
+
+                {removeTotpSecret ? (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                    <span>
+                      TOTP secret &amp; password will be removed on save. Zerodha will use the
+                      standard Kite OAuth login flow.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRemoveTotpSecret(false)}
+                      className="shrink-0 font-semibold underline hover:no-underline"
+                    >
+                      Undo
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                          Kite User ID
+                        </label>
+                        {mode === 'edit' && account?.userId && (
+                          <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                            Saved
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={userId}
+                        onChange={(e) => setUserId(e.target.value)}
+                        placeholder="e.g. AB1234"
+                        className={subInputClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                          Kite Password
+                        </label>
+                        {mode === 'edit' && account?.hasPassword && (
+                          <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                            Saved
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={
+                          mode === 'edit' && account?.hasPassword
+                            ? 'Enter new password to replace'
+                            : 'Kite login password'
+                        }
+                        className={subInputClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                          TOTP Secret (Base32)
+                        </label>
+                        {mode === 'edit' && account?.hasTotpSecret && (
+                          <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                            Saved
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        value={totpSecret}
+                        onChange={(e) => setTotpSecret(e.target.value)}
+                        placeholder={
+                          mode === 'edit' && account?.hasTotpSecret
+                            ? 'Enter new TOTP secret'
+                            : 'Base32 secret from QR'
+                        }
+                        className={subInputClass}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-500 dark:border-slate-800/80 dark:bg-slate-950/40 dark:text-slate-400">
+                Set your Kite app Redirect URL to{' '}
+                <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                  {defaultRedirectUri}
+                </code>
+                {hasTotpConfigured
+                  ? ' (required so Kite returns a request_token during TOTP login).'
+                  : ', then click Save & Login (or paste a direct Access Token below).'}
+              </div>
+            </>
           )}
 
           {/* Direct / Manual Token section */}
@@ -564,7 +716,8 @@ export function BrokerAccountModal({
               className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
             >
               {saving
-                ? effectiveBroker === 'upstox' && (totpSecret.trim() || pin.trim())
+                ? (effectiveBroker === 'upstox' && (totpSecret.trim() || pin.trim())) ||
+                  (effectiveBroker === 'zerodha' && (totpSecret.trim() || password))
                   ? 'Connecting...'
                   : 'Saving...'
                 : mode === 'add'

@@ -385,10 +385,14 @@ export function SettingsPage() {
             <div className="divide-y divide-slate-200 dark:divide-slate-800/80">
               {accounts.map((acct) => {
                 const isBusy = busyAccountId === acct.id;
-                const usesUpstoxTotp =
-                  acct.broker === 'upstox' && acct.hasTotpSecret && acct.hasPin;
+                const usesTotp =
+                  (acct.broker === 'upstox' && acct.hasTotpSecret && acct.hasPin) ||
+                  (acct.broker === 'zerodha' &&
+                    acct.hasTotpSecret &&
+                    acct.hasPassword &&
+                    Boolean(acct.userId));
                 const canLogin =
-                  acct.hasApiKey && (acct.hasApiSecret || usesUpstoxTotp);
+                  acct.hasApiKey && (acct.hasApiSecret || (acct.broker === 'upstox' && usesTotp));
                 return (
                   <div
                     key={acct.id}
@@ -424,7 +428,7 @@ export function SettingsPage() {
                           </span>
                         )}
 
-                        {usesUpstoxTotp && (
+                        {usesTotp && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/10 px-2.5 py-0.5 text-xs font-medium text-sky-700 ring-1 ring-sky-500/25 dark:bg-sky-500/15 dark:text-sky-300">
                             <ShieldCheck className="h-3 w-3" />
                             TOTP Auto-Login
@@ -467,7 +471,9 @@ export function SettingsPage() {
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
-                      {usesUpstoxTotp && acct.hasApiKey ? (
+                      {usesTotp &&
+                      acct.hasApiKey &&
+                      (acct.broker === 'upstox' || acct.hasApiSecret) ? (
                         <button
                           type="button"
                           disabled={isBusy}

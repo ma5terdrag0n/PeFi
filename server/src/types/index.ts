@@ -181,6 +181,23 @@ export interface LegacyBrokersMap {
   demo?: DemoConfig;
 }
 
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  createdAt?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  model?: string;
+  privacyMode?: boolean;
+  selectedTags?: string[];
+  messages: ChatMessage[];
+}
+
 export interface PersistedStoreData {
   version: number;
   brokerAccounts: StoredBrokerAccount[];
@@ -189,13 +206,9 @@ export interface PersistedStoreData {
   llm?: LlmConfig;
   portfolioCache?: PortfolioSnapshot;
   accountHoldingsCache?: Record<string, AccountHoldingsCacheEntry>;
+  chatSessions?: ChatSession[];
   // Optional legacy v1 container migrated automatically on read
   brokers?: LegacyBrokersMap;
-}
-
-export interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
 }
 
 export interface MaskedBrokerAccount {

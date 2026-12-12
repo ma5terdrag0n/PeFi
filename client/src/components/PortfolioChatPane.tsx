@@ -8,22 +8,32 @@ import {
   Eye,
   EyeOff,
   GitCompare,
+  History,
   Maximize2,
+  MessageSquare,
   Minimize2,
-  RotateCcw,
+  Plus,
   Send,
   Settings,
   ShieldAlert,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
-import type { AggregatedHolding, ChatMessage, LlmProviderId, PortfolioSummary } from '../types';
+import type {
+  AggregatedHolding,
+  ChatMessage,
+  ChatSession,
+  LlmProviderId,
+  PortfolioSummary,
+} from '../types';
 import {
   buildPortfolioInsights,
   FOLLOW_UP_PROMPTS,
   type InsightIconKind,
 } from '../utils/chatInsights';
+import { formatTimestamp } from '../utils/format';
 import { ChatMarkdown } from './ChatMarkdown';
 
 const AI_PRIVACY_STORAGE_KEY = 'pefi-ai-privacy-mode';
@@ -82,6 +92,29 @@ function InsightIcon({ kind }: { kind: InsightIconKind }) {
   }
 }
 
+function formatMessageTime(iso?: string): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function mergeAndSortSessions(a: ChatSession[], b: ChatSession[]): ChatSession[] {
+  const byId = new Map<string, ChatSession>();
+  for (const s of [...a, ...b]) {
+    const prev = byId.get(s.id);
+    if (!prev || (Date.parse(s.updatedAt) || 0) >= (Date.parse(prev.updatedAt) || 0)) {
+      byId.set(s.id, s);
+    }
+  }
+  return Array.from(byId.values()).sort(
+    (x, y) => (Date.parse(y.updatedAt) || 0) - (Date.parse(x.updatedAt) || 0)
+  );
+}
+
 export function PortfolioChatPane({
   hasPortfolioData,
   holdings = [],
@@ -92,6 +125,11 @@ export function PortfolioChatPane({
   queuedPrompt,
   onQueuedPromptHandled,
 }: PortfolioChatPaneProps) {
+  const [sessions, setSessions] = useState<ChatSession[]>([]);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -108,6 +146,7 @@ export function PortfolioChatPane({
   const listEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const handledPromptIdRef = useRef<number | null>(null);
+  const hasInteractedRef = useRef(false);
 
   const isExpanded = expandedProp ?? internalExpanded;
 
@@ -137,11 +176,27 @@ export function PortfolioChatPane({
       .catch(() => {
         // Handled cleanly in UI if chat is attempted
       });
+
+    api
+      .getChatSessions()
+      .then(({ sessions: loaded }) => {
+        setSessionsError(null);
+        setSessions((prev) => mergeAndSortSessions(prev, loaded));
+        if (!hasInteractedRef.current && loaded.length > 0) {
+          setActiveSessionId(loaded[0].id);
+          setMessages(loaded[0].messages);
+        }
+      })
+      .catch((err) => {
+        setSessionsError((err as Error).message || 'Unable to load saved chats.');
+      });
   }, []);
 
   useEffect(() => {
-    listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, loading, isExpanded]);
+    if (!historyOpen) {
+      listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [messages, loading, isExpanded, historyOpen]);
 
   // Allow Escape key to shrink the expanded modal back to the side pane
   useEffect(() => {
@@ -201,28 +256,50 @@ export function PortfolioChatPane({
       const trimmed = text.trim();
       if (!trimmed || loading) return;
 
+      hasInteractedRef.current = true;
+      setHistoryOpen(false);
       setError(null);
-      const nextHistory = [...messages];
-      setMessages([...nextHistory, { role: 'user', content: trimmed }]);
+
+      const priorMessages = messages;
+      const userMessage: ChatMessage = {
+        role: 'user',
+        content: trimmed,
+        createdAt: new Date().toISOString(),
+      };
+      setMessages([...priorMessages, userMessage]);
       setInput('');
       setLoading(true);
 
       try {
         const response = await api.sendChatMessage({
+          sessionId: activeSessionId ?? undefined,
           message: trimmed,
-          history: nextHistory,
+          history: priorMessages.slice(-30),
           selectedTags,
           privacyMode,
           model: activeModel,
         });
-        setMessages((prev) => [...prev, { role: 'assistant', content: response.reply }]);
+        if (response.session) {
+          const savedSession = response.session;
+          setActiveSessionId(savedSession.id);
+          setMessages(savedSession.messages);
+          setSessions((prev) => mergeAndSortSessions([savedSession], prev));
+        } else {
+          if (response.sessionId) {
+            setActiveSessionId(response.sessionId);
+          }
+          setMessages((prev) => [
+            ...prev,
+            { role: 'assistant', content: response.reply, createdAt: new Date().toISOString() },
+          ]);
+        }
       } catch (err) {
         setError((err as Error).message);
       } finally {
         setLoading(false);
       }
     },
-    [activeModel, loading, messages, privacyMode, selectedTags]
+    [activeModel, activeSessionId, loading, messages, privacyMode, selectedTags]
   );
 
   // Handle contextual prompts triggered from dashboard cards
@@ -255,9 +332,45 @@ export function PortfolioChatPane({
 
   function handleResetConversation() {
     if (loading) return;
+    hasInteractedRef.current = true;
+    setActiveSessionId(null);
     setMessages([]);
     setError(null);
+    setHistoryOpen(false);
     textareaRef.current?.focus();
+  }
+
+  function handleSelectSession(session: ChatSession) {
+    if (loading) return;
+    hasInteractedRef.current = true;
+    setActiveSessionId(session.id);
+    setMessages(session.messages);
+    setError(null);
+    setHistoryOpen(false);
+  }
+
+  async function handleDeleteSession(sessionId: string) {
+    if (loading || deletingSessionId) return;
+    setDeletingSessionId(sessionId);
+    setError(null);
+    try {
+      const { sessions: nextSessions } = await api.deleteChatSession(sessionId);
+      setSessions(nextSessions);
+      if (activeSessionId === sessionId) {
+        if (nextSessions.length > 0) {
+          setActiveSessionId(nextSessions[0].id);
+          setMessages(nextSessions[0].messages);
+        } else {
+          setActiveSessionId(null);
+          setMessages([]);
+          setHistoryOpen(false);
+        }
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDeletingSessionId(null);
+    }
   }
 
   const insights = useMemo(
@@ -323,16 +436,45 @@ export function PortfolioChatPane({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {messages.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setHistoryOpen((prev) => !prev)}
+            disabled={loading}
+            aria-pressed={historyOpen}
+            title={
+              historyOpen
+                ? 'Back to active chat'
+                : sessions.length > 0
+                  ? `View previous chats (${sessions.length})`
+                  : 'View previous chats'
+            }
+            aria-label={historyOpen ? 'Back to active chat' : 'View previous chats'}
+            className={[
+              'inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-50',
+              historyOpen
+                ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white',
+            ].join(' ')}
+          >
+            <History className="h-3.5 w-3.5" />
+            {isExpanded && (
+              <span>{sessions.length > 0 ? `History (${sessions.length})` : 'History'}</span>
+            )}
+            {!isExpanded && sessions.length > 0 && (
+              <span className="text-[10px] tabular-nums">{sessions.length}</span>
+            )}
+          </button>
+
+          {(messages.length > 0 || historyOpen) && (
             <button
               type="button"
               onClick={handleResetConversation}
               disabled={loading}
-              title="Start a fresh conversation"
-              aria-label="Start a fresh conversation"
+              title="Start a new chat (previous chat stays saved)"
+              aria-label="Start a new chat"
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
+              <Plus className="h-3.5 w-3.5" />
               {isExpanded && <span>New chat</span>}
             </button>
           )}
@@ -413,8 +555,123 @@ export function PortfolioChatPane({
       {/* Message & Discovery Body */}
       <div className="pefi-scroll min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
         <div className={isExpanded ? 'mx-auto w-full max-w-3xl space-y-4' : 'space-y-3'}>
-          {messages.length === 0 ? (
+          {historyOpen ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Saved Chats ({sessions.length})
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    Select a previous conversation to view or continue it.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleResetConversation}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>New chat</span>
+                </button>
+              </div>
+
+              {sessionsError && (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-50 p-3 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+                  Unable to fetch saved chats from the server ({sessionsError}). Make sure the backend server was restarted after the update.
+                </div>
+              )}
+
+              {sessions.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 p-4 text-center dark:border-slate-800 dark:bg-slate-950/40">
+                  <p className="text-xs font-medium text-slate-700 dark:text-slate-200">
+                    No saved chats yet
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    Your conversations with PeFi AI are automatically stored here once you send a message.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {sessions.map((session) => {
+                    const isActive = session.id === activeSessionId;
+                    return (
+                      <div
+                        key={session.id}
+                        className={[
+                          'group flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors',
+                          isActive
+                            ? 'border-slate-900 bg-slate-100/80 dark:border-slate-500 dark:bg-slate-800/80'
+                            : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700',
+                        ].join(' ')}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSession(session)}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <MessageSquare className="h-3.5 w-3.5 shrink-0 text-slate-400 dark:text-slate-500" />
+                            <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {session.title}
+                            </span>
+                            {isActive && (
+                              <span className="shrink-0 rounded bg-slate-900 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-white dark:bg-slate-100 dark:text-slate-900">
+                                Open
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>
+                              {session.messages.length}{' '}
+                              {session.messages.length === 1 ? 'msg' : 'msgs'}
+                            </span>
+                            <span>•</span>
+                            <span>{formatTimestamp(session.updatedAt)}</span>
+                            {session.model && (
+                              <>
+                                <span>•</span>
+                                <span className="font-mono text-[10px]">{session.model}</span>
+                              </>
+                            )}
+                          </div>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={deletingSessionId === session.id}
+                          onClick={() => void handleDeleteSession(session.id)}
+                          title="Delete saved chat"
+                          aria-label={`Delete chat ${session.title}`}
+                          className="shrink-0 rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:text-slate-500 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : messages.length === 0 ? (
             <div className="space-y-4">
+              {sessions.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectSession(sessions[0])}
+                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-xs transition-colors hover:border-slate-400 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-600"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <History className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                    <span className="truncate text-slate-700 dark:text-slate-200">
+                      Resume previous chat:{' '}
+                      <strong className="font-semibold">{sessions[0].title}</strong>
+                    </span>
+                  </div>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                </button>
+              )}
+
               {/* Psychological Value Proposition & Mental Model Framing */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/60">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -492,27 +749,31 @@ export function PortfolioChatPane({
               </div>
             </div>
           ) : (
-            messages.map((msg, idx) => (
-              <div
-                key={idx}
-                className={[
-                  'min-w-0 rounded-xl px-3.5 py-2.5 leading-relaxed',
-                  isExpanded ? 'text-[13px]' : 'text-xs',
-                  msg.role === 'user'
-                    ? 'ml-8 whitespace-pre-wrap border border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
-                    : 'mr-2 border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200',
-                ].join(' ')}
-              >
-                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider opacity-60">
-                  {msg.role === 'user' ? 'You' : 'PeFi AI'}
+            messages.map((msg, idx) => {
+              const timeLabel = formatMessageTime(msg.createdAt);
+              return (
+                <div
+                  key={idx}
+                  className={[
+                    'min-w-0 rounded-xl px-3.5 py-2.5 leading-relaxed',
+                    isExpanded ? 'text-[13px]' : 'text-xs',
+                    msg.role === 'user'
+                      ? 'ml-8 whitespace-pre-wrap border border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
+                      : 'mr-2 border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200',
+                  ].join(' ')}
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider opacity-60">
+                    <span>{msg.role === 'user' ? 'You' : 'PeFi AI'}</span>
+                    {timeLabel && <span className="font-normal normal-case">{timeLabel}</span>}
+                  </div>
+                  {msg.role === 'assistant' ? (
+                    <ChatMarkdown content={msg.content} />
+                  ) : (
+                    msg.content
+                  )}
                 </div>
-                {msg.role === 'assistant' ? (
-                  <ChatMarkdown content={msg.content} />
-                ) : (
-                  msg.content
-                )}
-              </div>
-            ))
+              );
+            })
           )}
 
           {loading && (
@@ -539,7 +800,7 @@ export function PortfolioChatPane({
         className="shrink-0 border-t border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800/80 dark:bg-slate-950/30"
       >
         <div className={isExpanded ? 'mx-auto w-full max-w-3xl space-y-2' : 'space-y-2'}>
-          {messages.length > 0 && !loading && status?.configured && (
+          {!historyOpen && messages.length > 0 && !loading && status?.configured && (
             <div className="flex flex-wrap items-center gap-1.5">
               {FOLLOW_UP_PROMPTS.map((followUp) => (
                 <button

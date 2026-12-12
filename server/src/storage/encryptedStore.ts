@@ -67,6 +67,7 @@ export function normalizeStoreData(raw: Partial<PersistedStoreData>): PersistedS
     llm: raw.llm,
     portfolioCache: raw.portfolioCache,
     accountHoldingsCache: raw.accountHoldingsCache,
+    chatSessions: Array.isArray(raw.chatSessions) ? raw.chatSessions : undefined,
   };
 }
 

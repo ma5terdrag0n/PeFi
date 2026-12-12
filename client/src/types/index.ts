@@ -124,4 +124,16 @@ export interface MaskedSettingsResponse {
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  createdAt?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  model?: string;
+  privacyMode?: boolean;
+  selectedTags?: string[];
+  messages: ChatMessage[];
 }

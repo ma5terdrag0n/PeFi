@@ -1,5 +1,6 @@
 import type {
   ChatMessage,
+  ChatSession,
   ConnectableBrokerId,
   LlmProviderId,
   MaskedBrokerAccount,
@@ -144,13 +145,36 @@ export const api = {
     return request('/api/chat/status');
   },
 
+  getChatSessions(): Promise<{ sessions: ChatSession[] }> {
+    return request('/api/chat/sessions');
+  },
+
+  deleteChatSession(sessionId: string): Promise<{ sessions: ChatSession[] }> {
+    return request(`/api/chat/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    });
+  },
+
+  clearChatSessions(): Promise<{ sessions: ChatSession[] }> {
+    return request('/api/chat/sessions', {
+      method: 'DELETE',
+    });
+  },
+
   sendChatMessage(payload: {
+    sessionId?: string;
     message: string;
     history: ChatMessage[];
     selectedTags?: string[];
     privacyMode?: boolean;
     model?: string;
-  }): Promise<{ reply: string; provider: LlmProviderId; model: string }> {
+  }): Promise<{
+    reply: string;
+    provider: LlmProviderId;
+    model: string;
+    sessionId?: string;
+    session?: ChatSession;
+  }> {
     return request('/api/chat', {
       method: 'POST',
       body: JSON.stringify(payload),

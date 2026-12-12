@@ -458,6 +458,131 @@ describe('PeFi API routes', () => {
     assert.equal(switchedModelRes.body.model, 'gemini-4-hydrogen');
     assert.ok(capturedGeminiUrl.includes('/models/gemini-4-hydrogen:generateContent'));
   });
+
+  it('persists encrypted AI chat sessions across reloads and supports listing & deletion', async () => {
+    const dir = await createTempDir();
+    dirs.push(dir);
+
+    const { app: firstApp } = createApp({ store: new EncryptedStore(dir) });
+    await invokeApp(firstApp, {
+      method: 'PUT',
+      path: '/api/settings/llm',
+      body: {
+        provider: 'gemini',
+        apiKey: 'AIzaTestChatPersist999',
+        model: 'gemini-2.5-flash',
+      },
+    });
+
+    let replyIndex = 0;
+    globalThis.fetch = async () => {
+      replyIndex += 1;
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: `Assistant reply #${replyIndex}` }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    };
+
+    // 1st message starts a new stored chat session
+    const firstTurn = await invokeApp<{
+      reply: string;
+      sessionId: string;
+      session: { id: string; title: string; messages: Array<{ role: string; content: string }> };
+    }>(firstApp, {
+      method: 'POST',
+      path: '/api/chat',
+      body: {
+        message: 'Summarize my top holdings',
+        history: [],
+      },
+    });
+
+    assert.equal(firstTurn.status, 200);
+    assert.ok(firstTurn.body.sessionId);
+    assert.equal(firstTurn.body.session.title, 'Summarize my top holdings');
+    assert.equal(firstTurn.body.session.messages.length, 2);
+
+    // 2nd message with sessionId appends to the same session
+    const secondTurn = await invokeApp<{
+      sessionId: string;
+      session: { id: string; messages: Array<{ role: string; content: string }> };
+    }>(firstApp, {
+      method: 'POST',
+      path: '/api/chat',
+      body: {
+        sessionId: firstTurn.body.sessionId,
+        message: 'What about concentration risk?',
+        history: firstTurn.body.session.messages,
+      },
+    });
+
+    assert.equal(secondTurn.status, 200);
+    assert.equal(secondTurn.body.sessionId, firstTurn.body.sessionId);
+    assert.equal(secondTurn.body.session.messages.length, 4);
+
+    // 3rd message without sessionId creates a second session
+    const otherChat = await invokeApp<{ sessionId: string }>(firstApp, {
+      method: 'POST',
+      path: '/api/chat',
+      body: {
+        message: 'Check mutual fund overlap',
+        history: [],
+      },
+    });
+    assert.equal(otherChat.status, 200);
+    assert.notEqual(otherChat.body.sessionId, firstTurn.body.sessionId);
+
+    // Verify encrypted store on disk does not contain chat text in plaintext
+    const rawDisk = await fs.readFile(path.join(dir, 'store.enc.json'), 'utf8');
+    assert.equal(rawDisk.includes('Summarize my top holdings'), false);
+    assert.equal(rawDisk.includes('Assistant reply #1'), false);
+
+    // Recreate app against the same store (simulates server restart / browser reload)
+    const { app: reloadedApp } = createApp({ store: new EncryptedStore(dir) });
+    const listRes = await invokeApp<{
+      sessions: Array<{
+        id: string;
+        title: string;
+        messages: Array<{ role: string; content: string; createdAt?: string }>;
+      }>;
+    }>(reloadedApp, {
+      method: 'GET',
+      path: '/api/chat/sessions',
+    });
+
+    assert.equal(listRes.status, 200);
+    assert.equal(listRes.body.sessions.length, 2);
+    assert.equal(listRes.body.sessions[0].id, otherChat.body.sessionId);
+    assert.equal(listRes.body.sessions[1].id, firstTurn.body.sessionId);
+    assert.equal(listRes.body.sessions[1].messages.length, 4);
+    assert.equal(listRes.body.sessions[1].messages[0].content, 'Summarize my top holdings');
+    assert.equal(listRes.body.sessions[1].messages[3].content, 'Assistant reply #2');
+
+    // Delete the newer session
+    const deleteOne = await invokeApp<{ sessions: Array<{ id: string }> }>(reloadedApp, {
+      method: 'DELETE',
+      path: `/api/chat/sessions/${encodeURIComponent(otherChat.body.sessionId)}`,
+    });
+    assert.equal(deleteOne.status, 200);
+    assert.equal(deleteOne.body.sessions.length, 1);
+    assert.equal(deleteOne.body.sessions[0].id, firstTurn.body.sessionId);
+
+    // Clear remaining sessions
+    const deleteAll = await invokeApp<{ sessions: Array<{ id: string }> }>(reloadedApp, {
+      method: 'DELETE',
+      path: '/api/chat/sessions',
+    });
+    assert.equal(deleteAll.status, 200);
+    assert.equal(deleteAll.body.sessions.length, 0);
+  });
 });
 
 describe('buildPortfolioSystemPrompt', () => {

@@ -1,4 +1,5 @@
 import { DemoAdapter } from '../brokers/demo.js';
+import { IndmoneyAdapter } from '../brokers/indmoney.js';
 import {
   BrokerApiError,
   BrokerTokenExpiredError,
@@ -7,6 +8,7 @@ import {
 import { UpstoxAdapter } from '../brokers/upstox.js';
 import { ZerodhaAdapter } from '../brokers/zerodha.js';
 import type { EncryptedStore } from '../storage/encryptedStore.js';
+import { FxRateService } from './fxService.js';
 import type {
   AccountHoldingsCacheEntry,
   AggregatedHolding,
@@ -16,8 +18,11 @@ import type {
   BrokerSyncStatus,
   ConnectableBrokerId,
   ConnectedAccountInfo,
+  HoldingCurrency,
+  IndmoneyCredentials,
   PersistedStoreData,
   PortfolioSnapshot,
+  PortfolioSummary,
   StoredBrokerAccount,
   UpstoxCredentials,
   ZerodhaCredentials,
@@ -32,6 +37,7 @@ export function aggregateHoldings(rawHoldings: BrokerHoldingRaw[]): AggregatedHo
       name: string;
       isin?: string;
       assetType: BrokerHoldingRaw['assetType'];
+      currency?: HoldingCurrency;
       brokers: Set<BrokerId>;
       tags: Set<string>;
       breakdownMap: Map<string, BrokerBreakdownItem>;
@@ -43,9 +49,10 @@ export function aggregateHoldings(rawHoldings: BrokerHoldingRaw[]): AggregatedHo
   >();
 
   for (const item of rawHoldings) {
+    const currencyPrefix = item.currency === 'USD' ? 'USD:' : '';
     const key = item.isin
-      ? `${item.assetType}:${item.isin.toUpperCase()}`
-      : `${item.assetType}:${item.symbol.trim().toUpperCase()}`;
+      ? `${currencyPrefix}${item.assetType}:${item.isin.toUpperCase()}`
+      : `${currencyPrefix}${item.assetType}:${item.symbol.trim().toUpperCase()}`;
 
     let entry = grouped.get(key);
     if (!entry) {
@@ -55,6 +62,7 @@ export function aggregateHoldings(rawHoldings: BrokerHoldingRaw[]): AggregatedHo
         name: item.name,
         isin: item.isin,
         assetType: item.assetType,
+        currency: item.currency,
         brokers: new Set<BrokerId>(),
         tags: new Set<string>(),
         breakdownMap: new Map<string, BrokerBreakdownItem>(),
@@ -118,6 +126,7 @@ export function aggregateHoldings(rawHoldings: BrokerHoldingRaw[]): AggregatedHo
         name: entry.name,
         isin: entry.isin,
         assetType: entry.assetType,
+        ...(entry.currency ? { currency: entry.currency } : {}),
         brokers: Array.from(entry.brokers),
         tags: Array.from(entry.tags),
         breakdown: Array.from(entry.breakdownMap.values()),
@@ -133,18 +142,50 @@ export function aggregateHoldings(rawHoldings: BrokerHoldingRaw[]): AggregatedHo
     .sort((a, b) => b.current - a.current);
 }
 
-export function filterPortfolioByTags(
-  snapshot: PortfolioSnapshot,
-  selectedTags?: string[]
-): PortfolioSnapshot {
-  if (!selectedTags || selectedTags.length === 0) {
-    return snapshot;
-  }
+function summarizeHoldings(holdings: AggregatedHolding[]): PortfolioSummary {
+  const totalInvested = holdings.reduce((sum, h) => sum + h.invested, 0);
+  const totalValue = holdings.reduce((sum, h) => sum + h.current, 0);
+  const totalReturns = totalValue - totalInvested;
+  const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
+  return {
+    totalValue,
+    totalInvested,
+    totalReturns,
+    totalReturnsPct,
+    holdingsCount: holdings.length,
+  };
+}
 
-  const tagSet = new Set(selectedTags);
-  const filteredHoldings: AggregatedHolding[] = [];
+function combineOverallSummaryInInr(
+  domesticHoldings: AggregatedHolding[],
+  foreignHoldings: AggregatedHolding[],
+  usdToInr?: number
+): PortfolioSummary {
+  const domestic = summarizeHoldings(domesticHoldings);
+  const foreign = summarizeHoldings(foreignHoldings);
+  const rate = usdToInr && Number.isFinite(usdToInr) && usdToInr > 0 ? usdToInr : 0;
 
-  for (const h of snapshot.holdings) {
+  const totalInvested = domestic.totalInvested + foreign.totalInvested * rate;
+  const totalValue = domestic.totalValue + foreign.totalValue * rate;
+  const totalReturns = totalValue - totalInvested;
+  const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
+
+  return {
+    totalValue,
+    totalInvested,
+    totalReturns,
+    totalReturnsPct,
+    holdingsCount: domestic.holdingsCount + foreign.holdingsCount,
+  };
+}
+
+function filterHoldingsListByTagSet(
+  holdings: AggregatedHolding[],
+  tagSet: Set<string>
+): AggregatedHolding[] {
+  const filtered: AggregatedHolding[] = [];
+
+  for (const h of holdings) {
     const matchingBreakdown = h.breakdown.filter((b) => tagSet.has(b.tag));
     if (matchingBreakdown.length === 0) continue;
 
@@ -169,7 +210,7 @@ export function filterPortfolioByTags(
     const averagePrice = quantity > 0 ? invested / quantity : 0;
     const lastPrice = quantity > 0 ? weightedPriceNumerator / quantity : h.lastPrice;
 
-    filteredHoldings.push({
+    filtered.push({
       ...h,
       brokers: Array.from(brokers),
       tags: Array.from(tags),
@@ -184,25 +225,41 @@ export function filterPortfolioByTags(
     });
   }
 
-  filteredHoldings.sort((a, b) => b.current - a.current);
+  filtered.sort((a, b) => b.current - a.current);
+  return filtered;
+}
 
-  const totalInvested = filteredHoldings.reduce((sum, h) => sum + h.invested, 0);
-  const totalValue = filteredHoldings.reduce((sum, h) => sum + h.current, 0);
-  const totalReturns = totalValue - totalInvested;
-  const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
+export function filterPortfolioByTags(
+  snapshot: PortfolioSnapshot,
+  selectedTags?: string[]
+): PortfolioSnapshot {
+  if (!selectedTags || selectedTags.length === 0) {
+    return snapshot;
+  }
+
+  const tagSet = new Set(selectedTags);
+  const filteredHoldings = filterHoldingsListByTagSet(snapshot.holdings, tagSet);
+  const filteredForeignHoldings = filterHoldingsListByTagSet(
+    snapshot.foreignHoldings ?? [],
+    tagSet
+  );
+
+  const foreignSummary = summarizeHoldings(filteredForeignHoldings);
+  const summary = combineOverallSummaryInInr(
+    filteredHoldings,
+    filteredForeignHoldings,
+    snapshot.fxRate?.usdToInr
+  );
 
   return {
     ...snapshot,
     connectedAccounts: snapshot.connectedAccounts.filter((a) => tagSet.has(a.tag)),
     brokerStatuses: snapshot.brokerStatuses.filter((s) => tagSet.has(s.tag)),
-    summary: {
-      totalValue,
-      totalInvested,
-      totalReturns,
-      totalReturnsPct,
-      holdingsCount: filteredHoldings.length,
-    },
+    summary,
     holdings: filteredHoldings,
+    ...(snapshot.foreignHoldings !== undefined
+      ? { foreignHoldings: filteredForeignHoldings, foreignSummary }
+      : {}),
   };
 }
 
@@ -211,7 +268,9 @@ export class PortfolioService {
     private readonly store: EncryptedStore,
     private readonly zerodha = new ZerodhaAdapter(),
     private readonly upstox = new UpstoxAdapter(),
-    private readonly demo = new DemoAdapter()
+    private readonly demo = new DemoAdapter(),
+    private readonly indmoney = new IndmoneyAdapter(),
+    private readonly fxService = new FxRateService(store)
   ) {}
 
   private getCachedAccountHoldings(
@@ -240,27 +299,33 @@ export class PortfolioService {
     );
     const reconstructed: BrokerHoldingRaw[] = [];
 
-    for (const h of data.portfolioCache.holdings ?? []) {
-      for (const b of h.breakdown ?? []) {
-        if (b.accountId !== acct.id) continue;
-        const averagePrice = b.quantity > 0 ? b.invested / b.quantity : h.averagePrice;
-        const returnsPct = b.invested > 0 ? (b.returns / b.invested) * 100 : 0;
-        reconstructed.push({
-          accountId: acct.id,
-          broker: acct.broker,
-          tag: acct.tag,
-          symbol: h.symbol,
-          name: h.name,
-          isin: h.isin,
-          assetType: h.assetType,
-          quantity: b.quantity,
-          averagePrice,
-          lastPrice: b.lastPrice,
-          invested: b.invested,
-          current: b.current,
-          returns: b.returns,
-          returnsPct,
-        });
+    for (const [currency, list] of [
+      ['INR', data.portfolioCache.holdings ?? []],
+      ['USD', data.portfolioCache.foreignHoldings ?? []],
+    ] as const) {
+      for (const h of list) {
+        for (const b of h.breakdown ?? []) {
+          if (b.accountId !== acct.id) continue;
+          const averagePrice = b.quantity > 0 ? b.invested / b.quantity : h.averagePrice;
+          const returnsPct = b.invested > 0 ? (b.returns / b.invested) * 100 : 0;
+          reconstructed.push({
+            accountId: acct.id,
+            broker: acct.broker,
+            tag: acct.tag,
+            symbol: h.symbol,
+            name: h.name,
+            isin: h.isin,
+            assetType: h.assetType,
+            currency: h.currency ?? currency,
+            quantity: b.quantity,
+            averagePrice,
+            lastPrice: b.lastPrice,
+            invested: b.invested,
+            current: b.current,
+            returns: b.returns,
+            returnsPct,
+          });
+        }
       }
     }
 
@@ -293,8 +358,17 @@ export class PortfolioService {
         acct.broker === 'upstox' && Boolean(acct.apiKey && acct.totpSecret && acct.pin);
       const canAutoAuthZerodha =
         acct.broker === 'zerodha' && this.zerodha.hasTotpCredentials(acct);
+      const canAutoAuthIndmoney =
+        acct.broker === 'indmoney' && this.indmoney.hasTotpCredentials(acct);
       const hasCached = Boolean(this.getCachedAccountHoldings(data, acct)?.holdings.length);
-      if (acct.enabled && (acct.accessToken || canAutoAuthUpstox || canAutoAuthZerodha || hasCached)) {
+      if (
+        acct.enabled &&
+        (acct.accessToken ||
+          canAutoAuthUpstox ||
+          canAutoAuthZerodha ||
+          canAutoAuthIndmoney ||
+          hasCached)
+      ) {
         brokerSet.add(acct.broker);
         tagSet.add(acct.tag);
         connectedAccounts.push({
@@ -362,6 +436,13 @@ export class PortfolioService {
       return this.zerodha.getLoginUrl(acct.apiKey);
     }
 
+    if (acct.broker === 'indmoney') {
+      throw new BrokerApiError(
+        'indmoney',
+        'INDmoney uses automated TOTP login or a direct Access Token instead of OAuth browser redirect.'
+      );
+    }
+
     if (!acct.apiKey) {
       throw new BrokerApiError(
         'upstox',
@@ -421,6 +502,10 @@ export class PortfolioService {
     return this.zerodha.loginWithTotp(credentials);
   }
 
+  async loginIndmoneyWithTotp<T extends IndmoneyCredentials>(credentials: T): Promise<T> {
+    return this.indmoney.loginWithTotp(credentials);
+  }
+
   async completeAccountLogin(
     accountId: string,
     params: { requestToken?: string; code?: string; redirectUri?: string }
@@ -440,7 +525,7 @@ export class PortfolioService {
         );
       }
       updated = await this.zerodha.exchangeRequestToken(acct, params.requestToken ?? '');
-    } else {
+    } else if (acct.broker === 'upstox') {
       if (!acct.apiKey || !acct.apiSecret) {
         throw new BrokerApiError(
           'upstox',
@@ -448,6 +533,11 @@ export class PortfolioService {
         );
       }
       updated = await this.upstox.exchangeAuthCode(acct, params.code ?? '', params.redirectUri);
+    } else {
+      throw new BrokerApiError(
+        'indmoney',
+        'INDmoney does not use OAuth callback exchange. Use TOTP login or paste an Access Token.'
+      );
     }
 
     const cleaned: StoredBrokerAccount = {
@@ -552,11 +642,24 @@ export class PortfolioService {
           holdingsCount: 0,
         },
         holdings: [],
+        foreignSummary: {
+          totalValue: 0,
+          totalInvested: 0,
+          totalReturns: 0,
+          totalReturnsPct: 0,
+          holdingsCount: 0,
+        },
+        foreignHoldings: [],
+        fxRate: data.fxCache ? { ...data.fxCache, isStale: false } : undefined,
         brokerStatuses: [],
       };
     }
 
-    if (data.portfolioCache && data.portfolioCache.holdings.length > 0) {
+    const cachedForeignHoldings = data.portfolioCache?.foreignHoldings ?? [];
+    if (
+      data.portfolioCache &&
+      (data.portfolioCache.holdings.length > 0 || cachedForeignHoldings.length > 0)
+    ) {
       const brokerStatuses = (data.portfolioCache.brokerStatuses ?? []).map((status) => ({
         ...status,
         lastFetchedAt:
@@ -567,11 +670,31 @@ export class PortfolioService {
             : undefined),
       }));
 
+      const fxRate =
+        cachedForeignHoldings.length > 0 || data.fxCache
+          ? await this.fxService.getUsdToInrRate()
+          : data.portfolioCache.fxRate;
+
+      const foreignSummary =
+        data.portfolioCache.foreignSummary ?? summarizeHoldings(cachedForeignHoldings);
+      const summary =
+        cachedForeignHoldings.length > 0
+          ? combineOverallSummaryInInr(
+              data.portfolioCache.holdings,
+              cachedForeignHoldings,
+              fxRate?.usdToInr ?? data.portfolioCache.fxRate?.usdToInr
+            )
+          : data.portfolioCache.summary;
+
       return {
         ...data.portfolioCache,
         connectedBrokers,
         connectedAccounts,
         availableTags,
+        summary,
+        foreignHoldings: cachedForeignHoldings,
+        foreignSummary,
+        fxRate: fxRate ?? data.portfolioCache.fxRate,
         brokerStatuses,
       };
     }
@@ -634,6 +757,22 @@ export class PortfolioService {
       };
     }
 
+    if (acct.broker === 'indmoney') {
+      const result = await this.indmoney.refreshSession(acct);
+      await this.updateStoredAccount(
+        acct.id,
+        {
+          ...result.updatedCredentials,
+          lastLoginError: undefined,
+          lastLoginErrorAt: undefined,
+        },
+        true
+      );
+      return {
+        refreshedAt: result.updatedCredentials.lastRefreshedAt ?? new Date().toISOString(),
+      };
+    }
+
     const result = await this.upstox.refreshSession(acct);
     await this.updateStoredAccount(
       acct.id,
@@ -666,6 +805,15 @@ export class PortfolioService {
           holdingsCount: 0,
         },
         holdings: [],
+        foreignSummary: {
+          totalValue: 0,
+          totalInvested: 0,
+          totalReturns: 0,
+          totalReturnsPct: 0,
+          holdingsCount: 0,
+        },
+        foreignHoldings: [],
+        fxRate: data.fxCache ? { ...data.fxCache, isStale: false } : undefined,
         brokerStatuses: [],
       };
       await this.store.update((current) => ({
@@ -686,7 +834,9 @@ export class PortfolioService {
       const canAutoAuth =
         acct.broker === 'upstox'
           ? this.upstox.canRefresh(acct)
-          : this.zerodha.hasTotpCredentials(acct);
+          : acct.broker === 'indmoney'
+            ? this.indmoney.canRefresh(acct)
+            : this.zerodha.hasTotpCredentials(acct);
       const cached = this.getCachedAccountHoldings(data, acct);
 
       if (!acct.accessToken && !canAutoAuth) {
@@ -723,14 +873,23 @@ export class PortfolioService {
                   lastLoginErrorAt: undefined,
                 })
               )
-            : await this.fetchWithAutoRefresh(this.upstox, acct, (updated) =>
-                this.updateStoredAccount(acct.id, {
-                  ...acct,
-                  ...updated,
-                  lastLoginError: undefined,
-                  lastLoginErrorAt: undefined,
-                })
-              );
+            : acct.broker === 'indmoney'
+              ? await this.fetchWithAutoRefresh(this.indmoney, acct, (updated) =>
+                  this.updateStoredAccount(acct.id, {
+                    ...acct,
+                    ...updated,
+                    lastLoginError: undefined,
+                    lastLoginErrorAt: undefined,
+                  })
+                )
+              : await this.fetchWithAutoRefresh(this.upstox, acct, (updated) =>
+                  this.updateStoredAccount(acct.id, {
+                    ...acct,
+                    ...updated,
+                    lastLoginError: undefined,
+                    lastLoginErrorAt: undefined,
+                  })
+                );
 
         allRaw.push(...result.holdings);
         succeededAccountCache.set(acct.id, {
@@ -794,24 +953,29 @@ export class PortfolioService {
       });
     }
 
-    const holdings = aggregateHoldings(allRaw);
-    const totalInvested = holdings.reduce((sum, h) => sum + h.invested, 0);
-    const totalValue = holdings.reduce((sum, h) => sum + h.current, 0);
-    const totalReturns = totalValue - totalInvested;
-    const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
+    const domesticRaw = allRaw.filter((h) => (h.currency ?? 'INR') === 'INR');
+    const foreignRaw = allRaw.filter((h) => h.currency === 'USD');
+
+    const holdings = aggregateHoldings(domesticRaw);
+    const foreignHoldings = aggregateHoldings(foreignRaw);
+    const foreignSummary = summarizeHoldings(foreignHoldings);
+
+    const fxRate =
+      foreignHoldings.length > 0 || data.fxCache
+        ? await this.fxService.getUsdToInrRate(false, 15 * 60 * 1000)
+        : undefined;
+
+    const summary = combineOverallSummaryInInr(holdings, foreignHoldings, fxRate?.usdToInr);
 
     const snapshot: PortfolioSnapshot = {
       connectedBrokers,
       connectedAccounts,
       availableTags,
-      summary: {
-        totalValue,
-        totalInvested,
-        totalReturns,
-        totalReturnsPct,
-        holdingsCount: holdings.length,
-      },
+      summary,
       holdings,
+      foreignSummary,
+      foreignHoldings,
+      fxRate,
       brokerStatuses,
       lastSyncedAt: now,
     };

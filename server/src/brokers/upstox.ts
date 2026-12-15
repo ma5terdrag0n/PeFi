@@ -16,6 +16,29 @@ import {
 const UPSTOX_API_VERSION = '2.0';
 const UPSTOX_AUTH_DIALOG_URL = 'https://api.upstox.com/v2/login/authorization/dialog';
 const UPSTOX_TOTP_TOKEN_URL = 'https://api.upstox.com/v2/totp-login/authorization/token';
+const UPSTOX_US_HOLDINGS_URL = 'https://api.upstox.com/v2/us/portfolio/holdings';
+
+export interface UpstoxUsHoldingItem {
+  instrument_key?: string;
+  trading_symbol?: string;
+  company_name?: string;
+  exchange?: string;
+  average_price?: number;
+  quantity?: number;
+  available_quantity?: number;
+  transaction_type?: string;
+  invested_value?: number;
+  last_price?: number | null;
+  previous_close?: number | null;
+  current_value?: number | null;
+  pnl?: number | null;
+  day_pnl?: number | null;
+}
+
+export interface UpstoxGetUsHoldingsResponse {
+  status?: string;
+  data?: UpstoxUsHoldingItem[];
+}
 
 interface UpstoxTotpTokenApiResponse {
   access_token?: string;
@@ -33,6 +56,7 @@ interface UpstoxTotpTokenApiResponse {
 export interface UpstoxSdkClientBundle {
   getHoldings(): Promise<UpstoxGetHoldingsResponse>;
   getMutualFundHoldings(): Promise<UpstoxGetMutualFundHoldingsResponse>;
+  getUsHoldings?(): Promise<UpstoxGetUsHoldingsResponse>;
   exchangeToken(opts: {
     code?: string;
     clientId: string;
@@ -115,6 +139,24 @@ const defaultUpstoxFactory: UpstoxClientFactory = (accessToken?: string) => {
           resolve(data ?? {});
         });
       });
+    },
+
+    async getUsHoldings() {
+      const res = await fetch(UPSTOX_US_HOLDINGS_URL, {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        const err = new Error(`Upstox US holdings request failed with status ${res.status}`) as UpstoxSdkError;
+        err.status = res.status;
+        err.response = { text };
+        throw err;
+      }
+      return (text ? JSON.parse(text) : {}) as UpstoxGetUsHoldingsResponse;
     },
 
     exchangeToken(opts) {
@@ -331,6 +373,26 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
       mfResponse = {};
     }
 
+    let usResponse: UpstoxGetUsHoldingsResponse = {};
+    if (client.getUsHoldings) {
+      try {
+        usResponse = await client.getUsHoldings();
+      } catch (err) {
+        const { message, status } = extractUpstoxErrorMessage(
+          err,
+          'Failed to fetch Upstox US holdings.'
+        );
+        if (status === 401) {
+          throw new BrokerTokenExpiredError(
+            'upstox',
+            message || 'Upstox access token is expired or invalid.'
+          );
+        }
+        // Accounts without US stocks trading activated return 403 (UDAPI1316); ignore non-401 errors.
+        usResponse = {};
+      }
+    }
+
     const equities: BrokerHoldingRaw[] = (equityResponse.data ?? [])
       .map((item) => {
         const symbol = item.tradingSymbol || item.tradingsymbol || item.isin || 'UNKNOWN';
@@ -396,7 +458,45 @@ export class UpstoxAdapter implements BrokerAdapter<UpstoxCredentials> {
       })
       .filter((h) => h.quantity > 0 || h.current > 0);
 
-    return [...equities, ...mutualFunds];
+    const usEquities: BrokerHoldingRaw[] = (usResponse.data ?? [])
+      .map((item) => {
+        const symbol =
+          item.trading_symbol?.trim() || extractIsin(item.instrument_key) || 'UNKNOWN';
+        const name = item.company_name?.trim() || symbol;
+        const quantity = Number(item.quantity ?? 0);
+        const averagePrice = Number(item.average_price ?? 0);
+        const lastPrice =
+          item.last_price != null && Number(item.last_price) > 0
+            ? Number(item.last_price)
+            : averagePrice;
+        const invested =
+          item.invested_value != null ? Number(item.invested_value) : quantity * averagePrice;
+        const current =
+          item.current_value != null ? Number(item.current_value) : quantity * lastPrice;
+        const returns = item.pnl != null ? Number(item.pnl) : current - invested;
+        const returnsPct = invested > 0 ? (returns / invested) * 100 : 0;
+
+        return {
+          accountId,
+          broker: 'upstox' as const,
+          tag,
+          symbol,
+          name,
+          assetType: 'STOCK' as const,
+          currency: 'USD' as const,
+          quantity,
+          averagePrice,
+          lastPrice,
+          invested,
+          current,
+          returns,
+          returnsPct,
+          dayChange: item.day_pnl != null ? Number(item.day_pnl) : undefined,
+        };
+      })
+      .filter((h) => h.quantity > 0 || h.current > 0);
+
+    return [...equities, ...mutualFunds, ...usEquities];
   }
 
   canRefresh(credentials: UpstoxCredentials): boolean {

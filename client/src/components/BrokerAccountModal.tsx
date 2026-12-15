@@ -61,11 +61,14 @@ export function BrokerAccountModal({
     !removeTotpSecret &&
     (effectiveBroker === 'upstox'
       ? Boolean(account?.hasTotpSecret && account?.hasPin)
-      : Boolean(account?.hasTotpSecret && account?.hasPassword && account?.userId));
+      : effectiveBroker === 'indmoney'
+        ? Boolean(account?.hasApiKey && account?.hasTotpSecret && account?.hasPin)
+        : Boolean(account?.hasTotpSecret && account?.hasPassword && account?.userId));
   const hasTotpConfigured =
     !removeTotpSecret &&
     (Boolean(totpSecret.trim()) || hasSavedTotp);
-  const canOAuthLogin = hasApiKey && hasApiSecret && !hasTotpConfigured;
+  const canOAuthLogin =
+    effectiveBroker !== 'indmoney' && hasApiKey && hasApiSecret && !hasTotpConfigured;
 
   function buildPayload(): BrokerAccountPayload {
     const payload: BrokerAccountPayload = {
@@ -85,6 +88,13 @@ export function BrokerAccountModal({
         payload.userId = userId.trim() || undefined;
         payload.password = password || undefined;
         payload.totpSecret = totpSecret.trim() || undefined;
+      }
+    } else if (effectiveBroker === 'indmoney') {
+      if (mode === 'edit' && removeTotpSecret) {
+        payload.removeTotpSecret = true;
+      } else {
+        payload.totpSecret = totpSecret.trim() || undefined;
+        payload.pin = pin.trim() || undefined;
       }
     } else {
       payload.redirectUri = redirectUri.trim() || undefined;
@@ -145,6 +155,41 @@ export function BrokerAccountModal({
       }
     }
 
+    if (effectiveBroker === 'indmoney') {
+      const nextHasAccessToken = Boolean(
+        accessToken.trim() || (mode === 'edit' && account?.hasAccessToken)
+      );
+      if (removeTotpSecret) {
+        if (!nextHasAccessToken) {
+          throw new Error(
+            'Please provide a direct Access Token when removing INDmoney TOTP credentials.'
+          );
+        }
+      } else {
+        const nextHasTotp = Boolean(
+          totpSecret.trim() || (mode === 'edit' && account?.hasTotpSecret)
+        );
+        const nextHasPin = Boolean(pin.trim() || (mode === 'edit' && account?.hasPin));
+        const wantsTotp = Boolean(totpSecret.trim() || pin.trim() || apiKey.trim());
+
+        if (wantsTotp || (nextHasTotp && nextHasPin)) {
+          if (!hasApiKey) {
+            throw new Error('Please enter your INDmoney Client ID (x-api-key) for TOTP login.');
+          }
+          if (!nextHasPin) {
+            throw new Error('Please enter your INDmoney account MPIN along with the TOTP secret.');
+          }
+          if (!nextHasTotp) {
+            throw new Error('Please enter your INDmoney Base32 TOTP secret along with the MPIN.');
+          }
+        } else if (!nextHasAccessToken) {
+          throw new Error(
+            'Provide your INDmoney Client ID + MPIN + TOTP Secret, or paste a direct Access Token.'
+          );
+        }
+      }
+    }
+
     const payload = buildPayload();
     if (mode === 'add') {
       return api.createAccount({
@@ -162,7 +207,12 @@ export function BrokerAccountModal({
     setError(null);
     try {
       const result = await saveAccount();
-      const brokerName = effectiveBroker === 'zerodha' ? 'Zerodha Kite' : 'Upstox';
+      const brokerName =
+        effectiveBroker === 'zerodha'
+          ? 'Zerodha Kite'
+          : effectiveBroker === 'upstox'
+            ? 'Upstox'
+            : 'INDmoney';
       onSaved(
         result.settings,
         mode === 'add'
@@ -218,7 +268,15 @@ export function BrokerAccountModal({
             </div>
             <div>
               <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                {mode === 'add' ? 'Add Broker API' : `Edit ${effectiveBroker === 'zerodha' ? 'Zerodha' : 'Upstox'} Account`}
+                {mode === 'add'
+                  ? 'Add Broker API'
+                  : `Edit ${
+                      effectiveBroker === 'zerodha'
+                        ? 'Zerodha'
+                        : effectiveBroker === 'upstox'
+                          ? 'Upstox'
+                          : 'INDmoney'
+                    } Account`}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {mode === 'add'
@@ -250,10 +308,11 @@ export function BrokerAccountModal({
               Broker Platform
             </label>
             {mode === 'add' ? (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 {([
                   { id: 'zerodha', label: 'Zerodha Kite', sub: 'Equities & Coin MF' },
                   { id: 'upstox', label: 'Upstox API v2', sub: 'Equities & MF' },
+                  { id: 'indmoney', label: 'INDmoney', sub: 'INDstocks Equities' },
                 ] as const).map((opt) => {
                   const active = broker === opt.id;
                   return (
@@ -279,7 +338,11 @@ export function BrokerAccountModal({
               </div>
             ) : (
               <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-200">
-                {effectiveBroker === 'zerodha' ? 'Zerodha Kite Connect' : 'Upstox API v2'}
+                {effectiveBroker === 'zerodha'
+                  ? 'Zerodha Kite Connect'
+                  : effectiveBroker === 'upstox'
+                    ? 'Upstox API v2'
+                    : 'INDmoney (INDstocks API)'}
               </div>
             )}
           </div>
@@ -318,59 +381,216 @@ export function BrokerAccountModal({
           </div>
 
           {/* Broker-specific fields */}
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {effectiveBroker === 'zerodha' ? 'API Key *' : 'API Key (Client ID)'}
-              </label>
-              {mode === 'edit' && account?.apiKeyMasked && (
-                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                  Saved: {account.apiKeyMasked}
-                </span>
-              )}
-            </div>
-            <input
-              type="text"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={
-                mode === 'edit' && account?.hasApiKey
-                  ? 'Enter new API key to replace saved value'
-                  : effectiveBroker === 'zerodha'
-                    ? 'Kite api_key'
-                    : 'Upstox api_key / client_id'
-              }
-              className={inputClass}
-            />
-          </div>
+          {effectiveBroker !== 'indmoney' && (
+            <>
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {effectiveBroker === 'zerodha' ? 'API Key *' : 'API Key (Client ID)'}
+                  </label>
+                  {mode === 'edit' && account?.apiKeyMasked && (
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      Saved: {account.apiKeyMasked}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={
+                    mode === 'edit' && account?.hasApiKey
+                      ? 'Enter new API key to replace saved value'
+                      : effectiveBroker === 'zerodha'
+                        ? 'Kite api_key'
+                        : 'Upstox api_key / client_id'
+                  }
+                  className={inputClass}
+                />
+              </div>
 
-          <div>
-            <div className="mb-1 flex items-center justify-between">
-              <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                {effectiveBroker === 'zerodha' ? 'API Secret' : 'API Secret (Client Secret)'}
-              </label>
-              {mode === 'edit' && account?.hasApiSecret && (
-                <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                  Secret saved
-                </span>
-              )}
-            </div>
-            <input
-              type="password"
-              value={apiSecret}
-              onChange={(e) => setApiSecret(e.target.value)}
-              placeholder={
-                mode === 'edit' && account?.hasApiSecret
-                  ? 'Enter new API secret to replace saved value'
-                  : effectiveBroker === 'upstox' && hasTotpConfigured
-                    ? 'Optional when using TOTP login (required for OAuth)'
-                    : effectiveBroker === 'zerodha'
-                      ? 'Required for Kite login & token exchange'
-                      : 'Required for OAuth login flow'
-              }
-              className={inputClass}
-            />
-          </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {effectiveBroker === 'zerodha' ? 'API Secret' : 'API Secret (Client Secret)'}
+                  </label>
+                  {mode === 'edit' && account?.hasApiSecret && (
+                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                      Secret saved
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={apiSecret}
+                  onChange={(e) => setApiSecret(e.target.value)}
+                  placeholder={
+                    mode === 'edit' && account?.hasApiSecret
+                      ? 'Enter new API secret to replace saved value'
+                      : effectiveBroker === 'upstox' && hasTotpConfigured
+                        ? 'Optional when using TOTP login (required for OAuth)'
+                        : effectiveBroker === 'zerodha'
+                          ? 'Required for Kite login & token exchange'
+                          : 'Required for OAuth login flow'
+                  }
+                  className={inputClass}
+                />
+              </div>
+            </>
+          )}
+
+          {effectiveBroker === 'indmoney' && (
+            <>
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800/80 dark:bg-slate-950/40">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                      Automated TOTP Login (Recommended)
+                    </div>
+                    <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                      Provide your Client ID (<code className="font-mono">x-api-key</code>), account
+                      MPIN, and Base32 TOTP secret from{' '}
+                      <code className="font-mono">indstocks.com/app/api-trading/access-tokens</code>{' '}
+                      to generate &amp; auto-refresh tokens daily. Leave blank to paste a direct
+                      Access Token below.
+                    </p>
+                  </div>
+                  {mode === 'edit' && account?.hasTotpSecret && !removeTotpSecret && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRemoveTotpSecret(true);
+                        setApiKey('');
+                        setTotpSecret('');
+                        setPin('');
+                      }}
+                      className="rounded-lg border border-rose-500/30 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
+                    >
+                      Remove TOTP secret
+                    </button>
+                  )}
+                </div>
+
+                {removeTotpSecret ? (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                    <span>
+                      Client ID, MPIN &amp; TOTP secret will be removed on save. Ensure a direct
+                      Access Token is saved or pasted below.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRemoveTotpSecret(false)}
+                      className="shrink-0 font-semibold underline hover:no-underline"
+                    >
+                      Undo
+                    </button>
+                  </div>
+                ) : (
+                  <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                          Client ID (x-api-key)
+                        </label>
+                        {mode === 'edit' && account?.apiKeyMasked && (
+                          <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
+                            {account.apiKeyMasked}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        placeholder={
+                          mode === 'edit' && account?.hasApiKey
+                            ? 'Enter new Client ID'
+                            : 'Client ID from TOTP setup'
+                        }
+                        className={subInputClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                          Account MPIN
+                        </label>
+                        {mode === 'edit' && account?.hasPin && (
+                          <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                            Saved
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        value={pin}
+                        onChange={(e) => setPin(e.target.value)}
+                        placeholder={
+                          mode === 'edit' && account?.hasPin
+                            ? 'Enter new MPIN'
+                            : 'INDmoney MPIN'
+                        }
+                        className={subInputClass}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="mb-1 flex items-center justify-between">
+                        <label className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                          TOTP Secret (Base32)
+                        </label>
+                        {mode === 'edit' && account?.hasTotpSecret && (
+                          <span className="text-[10px] text-emerald-600 dark:text-emerald-400">
+                            Saved
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="password"
+                        value={totpSecret}
+                        onChange={(e) => setTotpSecret(e.target.value)}
+                        placeholder={
+                          mode === 'edit' && account?.hasTotpSecret
+                            ? 'Enter new TOTP secret'
+                            : 'Base32 secret from QR'
+                        }
+                        className={subInputClass}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between">
+                  <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Direct Access Token{' '}
+                    <span className="font-normal text-slate-500">
+                      (optional if TOTP configured; expires 07:00 IST daily)
+                    </span>
+                  </label>
+                  {mode === 'edit' && account?.accessTokenMasked && (
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      Saved: {account.accessTokenMasked}
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="password"
+                  value={accessToken}
+                  onChange={(e) => setAccessToken(e.target.value)}
+                  placeholder={
+                    mode === 'edit' && account?.hasAccessToken
+                      ? 'Enter new access_token to replace saved value'
+                      : 'Paste access_token from INDstocks dashboard'
+                  }
+                  className={inputClass}
+                />
+              </div>
+            </>
+          )}
 
           {effectiveBroker === 'upstox' && (
             <>
@@ -613,6 +833,7 @@ export function BrokerAccountModal({
           )}
 
           {/* Direct / Manual Token section */}
+          {effectiveBroker !== 'indmoney' && (
           <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800/80 dark:bg-slate-950/40">
             <button
               type="button"
@@ -684,6 +905,7 @@ export function BrokerAccountModal({
               </div>
             )}
           </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
             <button
@@ -717,6 +939,7 @@ export function BrokerAccountModal({
             >
               {saving
                 ? (effectiveBroker === 'upstox' && (totpSecret.trim() || pin.trim())) ||
+                  (effectiveBroker === 'indmoney' && (totpSecret.trim() || pin.trim())) ||
                   (effectiveBroker === 'zerodha' && (totpSecret.trim() || password))
                   ? 'Connecting...'
                   : 'Saving...'

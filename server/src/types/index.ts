@@ -1,10 +1,19 @@
-export type ConnectableBrokerId = 'zerodha' | 'upstox';
+export type ConnectableBrokerId = 'zerodha' | 'upstox' | 'indmoney';
 
 export type BrokerId = ConnectableBrokerId | 'demo';
 
 export type AssetType = 'STOCK' | 'MUTUAL_FUND';
 
+export type HoldingCurrency = 'INR' | 'USD';
+
 export type LlmProviderId = 'gemini';
+
+export interface FxRateInfo {
+  usdToInr: number;
+  fetchedAt: string;
+  source: string;
+  isStale?: boolean;
+}
 
 export interface ZerodhaCredentials {
   id?: string;
@@ -45,6 +54,22 @@ export interface UpstoxCredentials {
   lastLoginErrorAt?: string;
 }
 
+export interface IndmoneyCredentials {
+  id?: string;
+  tag?: string;
+  enabled: boolean;
+  accessToken: string;
+  apiKey?: string;
+  totpSecret?: string;
+  pin?: string;
+  userId?: string;
+  userName?: string;
+  updatedAt: string;
+  lastRefreshedAt?: string;
+  lastLoginError?: string;
+  lastLoginErrorAt?: string;
+}
+
 export interface ZerodhaAccount extends ZerodhaCredentials {
   id: string;
   broker: 'zerodha';
@@ -57,7 +82,13 @@ export interface UpstoxAccount extends UpstoxCredentials {
   tag: string;
 }
 
-export type StoredBrokerAccount = ZerodhaAccount | UpstoxAccount;
+export interface IndmoneyAccount extends IndmoneyCredentials {
+  id: string;
+  broker: 'indmoney';
+  tag: string;
+}
+
+export type StoredBrokerAccount = ZerodhaAccount | UpstoxAccount | IndmoneyAccount;
 
 export interface DemoConfig {
   enabled: boolean;
@@ -79,6 +110,7 @@ export interface BrokerHoldingRaw {
   name: string;
   isin?: string;
   assetType: AssetType;
+  currency?: HoldingCurrency;
   quantity: number;
   averagePrice: number;
   lastPrice: number;
@@ -107,6 +139,7 @@ export interface AggregatedHolding {
   name: string;
   isin?: string;
   assetType: AssetType;
+  currency?: HoldingCurrency;
   brokers: BrokerId[];
   tags: string[];
   breakdown: BrokerBreakdownItem[];
@@ -165,6 +198,9 @@ export interface PortfolioSnapshot {
   availableTags: string[];
   summary: PortfolioSummary;
   holdings: AggregatedHolding[];
+  foreignSummary?: PortfolioSummary;
+  foreignHoldings?: AggregatedHolding[];
+  fxRate?: FxRateInfo;
   brokerStatuses: BrokerSyncStatus[];
   lastSyncedAt?: string;
 }
@@ -178,6 +214,7 @@ export interface PendingOAuthState {
 export interface LegacyBrokersMap {
   zerodha?: ZerodhaCredentials;
   upstox?: UpstoxCredentials;
+  indmoney?: IndmoneyCredentials;
   demo?: DemoConfig;
 }
 
@@ -204,6 +241,7 @@ export interface PersistedStoreData {
   demo?: DemoConfig;
   pendingOAuth?: PendingOAuthState;
   llm?: LlmConfig;
+  fxCache?: FxRateInfo;
   portfolioCache?: PortfolioSnapshot;
   accountHoldingsCache?: Record<string, AccountHoldingsCacheEntry>;
   chatSessions?: ChatSession[];

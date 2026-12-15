@@ -1,10 +1,19 @@
-export type ConnectableBrokerId = 'zerodha' | 'upstox';
+export type ConnectableBrokerId = 'zerodha' | 'upstox' | 'indmoney';
 
 export type BrokerId = ConnectableBrokerId | 'demo';
 
 export type AssetType = 'STOCK' | 'MUTUAL_FUND';
 
+export type HoldingCurrency = 'INR' | 'USD';
+
 export type LlmProviderId = 'gemini';
+
+export interface FxRateInfo {
+  usdToInr: number;
+  fetchedAt: string;
+  source: string;
+  isStale?: boolean;
+}
 
 export interface BrokerBreakdownItem {
   accountId: string;
@@ -23,6 +32,7 @@ export interface AggregatedHolding {
   name: string;
   isin?: string;
   assetType: AssetType;
+  currency?: HoldingCurrency;
   brokers: BrokerId[];
   tags: string[];
   breakdown: BrokerBreakdownItem[];
@@ -73,6 +83,9 @@ export interface PortfolioSnapshot {
   availableTags: string[];
   summary: PortfolioSummary;
   holdings: AggregatedHolding[];
+  foreignSummary?: PortfolioSummary;
+  foreignHoldings?: AggregatedHolding[];
+  fxRate?: FxRateInfo;
   brokerStatuses: BrokerSyncStatus[];
   lastSyncedAt?: string;
 }

@@ -8,6 +8,7 @@ import { PortfolioService } from '../services/portfolioService.js';
 import { EncryptedStore, maskSecret } from '../storage/encryptedStore.js';
 import type {
   ConnectableBrokerId,
+  IndmoneyAccount,
   MaskedBrokerAccount,
   MaskedSettingsResponse,
   PersistedStoreData,
@@ -34,11 +35,11 @@ export function buildMaskedAccount(acct: StoredBrokerAccount): MaskedBrokerAccou
     enabled: acct.enabled,
     connected: Boolean(acct.enabled && acct.accessToken),
     hasApiKey: Boolean(acct.apiKey),
-    hasApiSecret: Boolean(acct.apiSecret),
+    hasApiSecret: acct.broker === 'indmoney' ? false : Boolean(acct.apiSecret),
     hasAccessToken: Boolean(acct.accessToken),
-    hasRefreshToken: Boolean(acct.refreshToken),
+    hasRefreshToken: acct.broker === 'indmoney' ? false : Boolean(acct.refreshToken),
     hasTotpSecret: Boolean(acct.totpSecret),
-    hasPin: acct.broker === 'upstox' ? Boolean(acct.pin) : false,
+    hasPin: acct.broker === 'upstox' || acct.broker === 'indmoney' ? Boolean(acct.pin) : false,
     hasPassword: acct.broker === 'zerodha' ? Boolean(acct.password) : false,
     apiKeyMasked: maskSecret(acct.apiKey),
     accessTokenMasked: maskSecret(acct.accessToken),
@@ -85,7 +86,8 @@ function ensureUniqueTag(
       a.tag.trim().toLowerCase() === normalized
   );
   if (conflict) {
-    const label = broker === 'zerodha' ? 'Zerodha' : 'Upstox';
+    const label =
+      broker === 'zerodha' ? 'Zerodha' : broker === 'upstox' ? 'Upstox' : 'INDmoney';
     throw new HttpValidationError(
       409,
       `Tag "${tag.trim()}" already exists for ${label}. Tags must be unique per broker.`
@@ -227,8 +229,66 @@ function resolveZerodhaCredentials(params: {
   };
 }
 
+function resolveIndmoneyCredentials(params: {
+  apiKey?: string;
+  accessToken?: string;
+  totpSecret?: string;
+  pin?: string;
+  removeTotpSecret?: boolean;
+}): {
+  apiKey?: string;
+  accessToken: string;
+  totpSecret?: string;
+  pin?: string;
+} {
+  const removeTotp = params.removeTotpSecret === true;
+  const apiKey = params.apiKey?.trim() || undefined;
+  const totpSecret = removeTotp
+    ? undefined
+    : params.totpSecret
+      ? normalizeTotpSecret(params.totpSecret, 'indmoney')
+      : undefined;
+  const pin = removeTotp ? undefined : params.pin?.trim() || undefined;
+
+  if (totpSecret && !pin) {
+    throw new HttpValidationError(
+      400,
+      'INDmoney MPIN is required when TOTP Secret is provided.'
+    );
+  }
+  if (pin && !totpSecret) {
+    throw new HttpValidationError(
+      400,
+      'INDmoney TOTP Secret is required when MPIN is provided.'
+    );
+  }
+  if (totpSecret && !apiKey) {
+    throw new HttpValidationError(
+      400,
+      'INDmoney Client ID (x-api-key) is required for TOTP login.'
+    );
+  }
+
+  const accessToken = params.accessToken?.trim() ?? '';
+  const hasTotp = Boolean(apiKey && totpSecret && pin);
+
+  if (!accessToken && !hasTotp) {
+    throw new HttpValidationError(
+      400,
+      'Provide your INDmoney Client ID + MPIN + TOTP Secret (automated TOTP login), or a direct Access Token.'
+    );
+  }
+
+  return {
+    apiKey: removeTotp ? undefined : apiKey,
+    accessToken,
+    totpSecret,
+    pin,
+  };
+}
+
 const createAccountSchema = z.object({
-  broker: z.enum(['zerodha', 'upstox']),
+  broker: z.enum(['zerodha', 'upstox', 'indmoney']),
   tag: z.string().trim().min(1, 'Account tag is required').max(40, 'Tag must be 40 characters or fewer'),
   enabled: z.boolean().optional(),
   apiKey: z.string().trim().optional(),
@@ -347,6 +407,43 @@ export function createSettingsRouter(
             redirectUri: body.redirectUri,
           });
         }
+      } else if (body.broker === 'indmoney') {
+        const creds = resolveIndmoneyCredentials({
+          apiKey: body.apiKey || undefined,
+          accessToken: body.accessToken ?? '',
+          totpSecret: body.totpSecret || undefined,
+          pin: body.pin || undefined,
+        });
+
+        const snapshot = await store.read();
+        ensureUniqueTag(snapshot.brokerAccounts, 'indmoney', body.tag);
+
+        let account: IndmoneyAccount = {
+          id,
+          broker: 'indmoney',
+          tag: body.tag,
+          enabled: body.enabled ?? true,
+          accessToken: creds.accessToken,
+          apiKey: creds.apiKey,
+          totpSecret: creds.totpSecret,
+          pin: creds.pin,
+          updatedAt: now,
+        };
+
+        if (creds.totpSecret && creds.pin && creds.apiKey && !creds.accessToken) {
+          account = await portfolioService.loginIndmoneyWithTotp(account);
+          account.enabled = body.enabled ?? true;
+        }
+
+        await store.update((current) => {
+          ensureUniqueTag(current.brokerAccounts, 'indmoney', body.tag);
+          createdAccount = account;
+          return {
+            ...current,
+            brokerAccounts: [...current.brokerAccounts, account],
+            portfolioCache: undefined,
+          };
+        });
       } else {
         const creds = resolveZerodhaCredentials({
           apiKey: body.apiKey,
@@ -500,6 +597,54 @@ export function createSettingsRouter(
           } catch (loginErr) {
             const msg =
               loginErr instanceof Error ? loginErr.message : 'Zerodha TOTP login failed.';
+            await portfolioService.recordAccountLoginFailure(accountId, msg);
+            throw loginErr;
+          }
+        }
+
+        updatedAccount = candidate;
+      } else if (existing.broker === 'indmoney') {
+        const removeTotp = body.removeTotpSecret === true;
+        const creds = resolveIndmoneyCredentials({
+          apiKey: body.apiKey || existing.apiKey,
+          accessToken: body.accessToken || existing.accessToken,
+          totpSecret: body.totpSecret || existing.totpSecret,
+          pin: body.pin || existing.pin,
+          removeTotpSecret: removeTotp,
+        });
+
+        let candidate: IndmoneyAccount = {
+          ...existing,
+          tag: nextTag,
+          enabled: body.enabled ?? existing.enabled,
+          accessToken: creds.accessToken,
+          apiKey: creds.apiKey,
+          totpSecret: creds.totpSecret,
+          pin: creds.pin,
+          updatedAt: now,
+          ...(body.accessToken
+            ? { lastLoginError: undefined, lastLoginErrorAt: undefined }
+            : {}),
+        };
+
+        const totpInputsChanged =
+          !removeTotp &&
+          Boolean(body.totpSecret || body.pin || (body.apiKey && creds.totpSecret && creds.pin));
+        const shouldTotpLogin =
+          !removeTotp &&
+          !body.accessToken &&
+          Boolean(creds.apiKey && creds.totpSecret && creds.pin) &&
+          (!creds.accessToken || totpInputsChanged);
+
+        if (shouldTotpLogin) {
+          try {
+            candidate = await portfolioService.loginIndmoneyWithTotp(candidate);
+            candidate.enabled = body.enabled ?? existing.enabled;
+            candidate.lastLoginError = undefined;
+            candidate.lastLoginErrorAt = undefined;
+          } catch (loginErr) {
+            const msg =
+              loginErr instanceof Error ? loginErr.message : 'INDmoney TOTP login failed.';
             await portfolioService.recordAccountLoginFailure(accountId, msg);
             throw loginErr;
           }

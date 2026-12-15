@@ -8,11 +8,13 @@ import { afterEach, describe, it } from 'node:test';
 import type { Express } from 'express';
 import type { Connect } from 'kiteconnect';
 import { createApp } from '../src/app.js';
+import { IndmoneyAdapter } from '../src/brokers/indmoney.js';
 import { generateTotp, normalizeTotpSecret } from '../src/brokers/totp.js';
 import { BrokerApiError, BrokerTokenExpiredError } from '../src/brokers/types.js';
 import { UpstoxAdapter } from '../src/brokers/upstox.js';
 import { ZerodhaAdapter } from '../src/brokers/zerodha.js';
 import { buildPortfolioSystemPrompt } from '../src/llm/types.js';
+import { FxRateService } from '../src/services/fxService.js';
 import {
   PortfolioService,
   aggregateHoldings,
@@ -1677,3 +1679,640 @@ describe('UpstoxAdapter with upstox-js-sdk', () => {
     }
   });
 });
+
+describe('IndmoneyAdapter', () => {
+  it('fetches holdings with NSE/BSE quote fallback and handles TokenException expiry', async () => {
+    const requestedUrls: string[] = [];
+    const adapter = new IndmoneyAdapter(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+
+      if (url === 'https://api.indstocks.com/portfolio/holdings') {
+        if (headers.Authorization === 'expired_ind_token') {
+          return new Response(
+            JSON.stringify({
+              status: 'error',
+              error_type: 'TokenException',
+              message: 'Invalid or expired token',
+            }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        assert.equal(headers.Authorization, 'valid_ind_token');
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            data: [
+              {
+                security_id: '2885',
+                symbol: 'RELIANCE',
+                isin: 'INE002A01018',
+                total_qty: 10,
+                used_qty: 0,
+                avg_price: 2500,
+                t1_qty: 2,
+                dp_qty: 8,
+              },
+              {
+                security_id: '500112',
+                symbol: 'SBIN',
+                isin: 'INE062A01020',
+                total_qty: 5,
+                used_qty: 0,
+                avg_price: 700,
+                t1_qty: 0,
+                dp_qty: 5,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.startsWith('https://api.indstocks.com/market/quotes/full?')) {
+        const parsed = new URL(url);
+        const codes = parsed.searchParams.get('scrip-codes') ?? '';
+        if (codes.includes('NSE_2885')) {
+          return new Response(
+            JSON.stringify({
+              status: 'success',
+              data: {
+                NSE_2885: {
+                  live_price: 2900,
+                  day_change: 40,
+                  day_change_percentage: 1.4,
+                },
+              },
+              errors: {
+                NSE_500112: { error_code: 'QUOTE_NOT_AVAILABLE', message: 'Not on NSE' },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        if (codes === 'BSE_500112') {
+          return new Response(
+            JSON.stringify({
+              status: 'success',
+              data: {
+                BSE_500112: {
+                  live_price: 820,
+                  day_change: 12,
+                  day_change_percentage: 1.48,
+                },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+      }
+
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    const holdings = await adapter.fetchHoldings({
+      id: 'ind-1',
+      tag: 'Personal',
+      enabled: true,
+      accessToken: 'valid_ind_token',
+      updatedAt: new Date().toISOString(),
+    });
+
+    assert.equal(holdings.length, 2);
+    assert.equal(holdings[0].broker, 'indmoney');
+    assert.equal(holdings[0].symbol, 'RELIANCE');
+    assert.equal(holdings[0].quantity, 10);
+    assert.equal(holdings[0].lastPrice, 2900);
+    assert.equal(holdings[0].invested, 25000);
+    assert.equal(holdings[0].current, 29000);
+    assert.equal(holdings[0].returns, 4000);
+
+    assert.equal(holdings[1].symbol, 'SBIN');
+    assert.equal(holdings[1].lastPrice, 820);
+    assert.equal(holdings[1].current, 4100);
+    assert.ok(requestedUrls.some((u) => u.includes('BSE_500112')));
+
+    await assert.rejects(
+      () =>
+        adapter.fetchHoldings({
+          enabled: true,
+          accessToken: 'expired_ind_token',
+          updatedAt: new Date().toISOString(),
+        }),
+      BrokerTokenExpiredError
+    );
+  });
+
+  it('supports INDmoney TOTP token generation, auto-refresh on TokenException, and removing TOTP secret later', async () => {
+    const dir = await createTempDir();
+    let tokenCallCount = 0;
+    let currentExpectedToken = '';
+    let holdingsCallCount = 0;
+
+    const adapter = new IndmoneyAdapter(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+
+      if (url === 'https://api.indmoney.com/generate/token') {
+        assert.equal(init?.method, 'POST');
+        assert.equal(headers['x-api-key'], 'ind_client_id_123');
+        const body = JSON.parse(String(init?.body ?? '{}')) as { mpin?: string; totp?: string };
+        assert.equal(body.mpin, '1234');
+        assert.match(body.totp ?? '', /^\d{6}$/);
+
+        tokenCallCount += 1;
+        currentExpectedToken = `ind_totp_token_${tokenCallCount}`;
+        return new Response(
+          JSON.stringify({
+            token: currentExpectedToken,
+            expires_in: 1752557400,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url === 'https://api.indstocks.com/user/profile') {
+        assert.equal(headers.Authorization, currentExpectedToken);
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            data: {
+              user_id: '5960668',
+              first_name: 'Aarav',
+              last_name: 'Mehta',
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url === 'https://api.indstocks.com/portfolio/holdings') {
+        holdingsCallCount += 1;
+        if (headers.Authorization === 'ind_totp_token_1' && holdingsCallCount === 1) {
+          return new Response(
+            JSON.stringify({
+              status: 'error',
+              error_type: 'TokenException',
+              message: 'Token expired at 07:00 IST',
+            }),
+            { status: 403, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        assert.equal(headers.Authorization, currentExpectedToken);
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            data: [
+              {
+                security_id: '11536',
+                symbol: 'TCS',
+                isin: 'INE467B01029',
+                total_qty: 4,
+                used_qty: 0,
+                avg_price: 3500,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      if (url.startsWith('https://api.indstocks.com/market/quotes/full?')) {
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            data: {
+              NSE_11536: { live_price: 4000 },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    try {
+      const store = new EncryptedStore(dir);
+      const portfolioService = new PortfolioService(
+        store,
+        new ZerodhaAdapter(),
+        new UpstoxAdapter(),
+        undefined,
+        adapter
+      );
+      const { app } = createApp({ store, portfolioService });
+
+      // Missing MPIN when TOTP secret is given should return 400
+      const missingPinRes = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'indmoney',
+          tag: 'Personal',
+          apiKey: 'ind_client_id_123',
+          totpSecret: 'JBSWY3DPEHPK3PXP',
+        },
+      });
+      assert.equal(missingPinRes.status, 400);
+      assert.ok(missingPinRes.body.error.includes('MPIN'));
+
+      // Create INDmoney account with Client ID + MPIN + TOTP secret -> auto-connects immediately
+      const createRes = await invokeApp<{
+        account: {
+          id: string;
+          broker: string;
+          connected: boolean;
+          hasApiKey: boolean;
+          hasApiSecret: boolean;
+          hasTotpSecret: boolean;
+          hasPin: boolean;
+          userId?: string;
+          userName?: string;
+        };
+      }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'indmoney',
+          tag: 'Personal',
+          apiKey: 'ind_client_id_123',
+          pin: '1234',
+          totpSecret: 'jbsw y3dp ehpk 3pxp',
+        },
+      });
+      assert.equal(createRes.status, 201);
+      assert.equal(tokenCallCount, 1);
+      assert.equal(createRes.body.account.broker, 'indmoney');
+      assert.equal(createRes.body.account.connected, true);
+      assert.equal(createRes.body.account.hasApiKey, true);
+      assert.equal(createRes.body.account.hasApiSecret, false);
+      assert.equal(createRes.body.account.hasTotpSecret, true);
+      assert.equal(createRes.body.account.hasPin, true);
+      assert.equal(createRes.body.account.userId, '5960668');
+      assert.equal(createRes.body.account.userName, 'Aarav Mehta');
+
+      // Secrets must be encrypted on disk
+      const rawDisk = await fs.readFile(path.join(dir, 'store.enc.json'), 'utf8');
+      assert.equal(rawDisk.includes('JBSWY3DPEHPK3PXP'), false);
+      assert.equal(rawDisk.includes('ind_totp_token_1'), false);
+
+      // Sync portfolio: TokenException on call #1 triggers automatic TOTP refresh (call #2)
+      const syncRes = await invokeApp<{
+        connectedBrokers: string[];
+        holdings: Array<{ symbol: string; quantity: number; current: number }>;
+        brokerStatuses: Array<{ broker: string; status: string }>;
+      }>(app, {
+        method: 'POST',
+        path: '/api/portfolio/sync',
+      });
+      assert.equal(syncRes.status, 200);
+      assert.equal(tokenCallCount, 2);
+      assert.deepEqual(syncRes.body.connectedBrokers, ['indmoney']);
+      assert.equal(syncRes.body.holdings.length, 1);
+      assert.equal(syncRes.body.holdings[0].symbol, 'TCS');
+      assert.equal(syncRes.body.holdings[0].current, 16000);
+      assert.equal(syncRes.body.brokerStatuses[0].broker, 'indmoney');
+      assert.equal(syncRes.body.brokerStatuses[0].status, 'ok');
+
+      // Explicit refresh endpoint also generates a fresh token via TOTP (call #3)
+      const accountId = createRes.body.account.id;
+      const refreshRes = await invokeApp<{ refreshedAt: string }>(app, {
+        method: 'POST',
+        path: `/api/settings/accounts/${accountId}/refresh`,
+      });
+      assert.equal(refreshRes.status, 200);
+      assert.equal(tokenCallCount, 3);
+      assert.ok(refreshRes.body.refreshedAt);
+
+      // Remove TOTP credentials while preserving the active accessToken
+      const removeTotpRes = await invokeApp<{
+        account: {
+          hasTotpSecret: boolean;
+          hasPin: boolean;
+          hasApiKey: boolean;
+          connected: boolean;
+        };
+      }>(app, {
+        method: 'PUT',
+        path: `/api/settings/accounts/${accountId}`,
+        body: {
+          removeTotpSecret: true,
+        },
+      });
+      assert.equal(removeTotpRes.status, 200);
+      assert.equal(removeTotpRes.body.account.hasTotpSecret, false);
+      assert.equal(removeTotpRes.body.account.hasPin, false);
+      assert.equal(removeTotpRes.body.account.hasApiKey, false);
+      assert.equal(removeTotpRes.body.account.connected, true);
+
+      // Refresh after removing TOTP credentials returns 400
+      const refreshAfterRemove = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: `/api/settings/accounts/${accountId}/refresh`,
+      });
+      assert.equal(refreshAfterRemove.status, 400);
+
+      // Direct Access Token account creation & per-broker tag uniqueness
+      const directRes = await invokeApp<{
+        account: { id: string; broker: string; tag: string; connected: boolean; hasAccessToken: boolean };
+      }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'indmoney',
+          tag: 'Dad',
+          accessToken: 'direct_ind_access_token_xyz',
+        },
+      });
+      assert.equal(directRes.status, 201);
+      assert.equal(directRes.body.account.broker, 'indmoney');
+      assert.equal(directRes.body.account.connected, true);
+      assert.equal(directRes.body.account.hasAccessToken, true);
+
+      const dupIndRes = await invokeApp<{ error: string }>(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'indmoney',
+          tag: 'dad',
+          accessToken: 'another_ind_token',
+        },
+      });
+      assert.equal(dupIndRes.status, 409);
+      assert.ok(dupIndRes.body.error.includes('unique per broker'));
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('FxRateService & Foreign Investments', () => {
+  it('fetches USD-INR conversion rate from open websites, caches locally, and falls back to stale cache when offline', async () => {
+    const dir = await createTempDir();
+    let fetchCalls = 0;
+    let shouldFail = false;
+
+    try {
+      const store = new EncryptedStore(dir);
+      const fxService = new FxRateService(store, async (input) => {
+        fetchCalls += 1;
+        const url = typeof input === 'string' ? input : input.toString();
+        if (shouldFail) {
+          throw new Error('Network unreachable');
+        }
+        // Fail primary to verify fallback to frankfurter.app
+        if (url.includes('open.er-api.com')) {
+          return new Response('rate limited', { status: 429 });
+        }
+        if (url.includes('frankfurter.app')) {
+          return new Response(JSON.stringify({ rates: { INR: 85.5 } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        throw new Error(`Unexpected FX URL: ${url}`);
+      });
+
+      // 1st call fetches live rate via fallback provider and persists locally
+      const first = await fxService.getUsdToInrRate();
+      assert.ok(first);
+      assert.equal(first.usdToInr, 85.5);
+      assert.equal(first.source, 'frankfurter.app');
+      assert.equal(first.isStale, false);
+      assert.equal(fetchCalls, 2);
+
+      // 2nd call within TTL uses local cache without hitting network
+      const second = await fxService.getUsdToInrRate();
+      assert.ok(second);
+      assert.equal(second.usdToInr, 85.5);
+      assert.equal(fetchCalls, 2);
+
+      // Verify persisted in EncryptedStore across new FxRateService instance
+      shouldFail = true;
+      const fxReloaded = new FxRateService(new EncryptedStore(dir), async () => {
+        throw new Error('Offline');
+      });
+      const cachedWhileFresh = await fxReloaded.getUsdToInrRate();
+      assert.ok(cachedWhileFresh);
+      assert.equal(cachedWhileFresh.usdToInr, 85.5);
+
+      // Force refresh when offline returns cached rate marked stale
+      const staleFallback = await fxReloaded.getUsdToInrRate(true);
+      assert.ok(staleFallback);
+      assert.equal(staleFallback.usdToInr, 85.5);
+      assert.equal(staleFallback.isStale, true);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('aggregates foreign investments from INDmoney and Upstox, converts overall top summary to INR, and filters by tag', async () => {
+    const dir = await createTempDir();
+
+    try {
+      const store = new EncryptedStore(dir);
+      const fxService = new FxRateService(store, async () =>
+        new Response(JSON.stringify({ result: 'success', rates: { INR: 85 } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+
+      const indmoneyAdapter = new IndmoneyAdapter(async (input) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === 'https://api.indstocks.com/portfolio/holdings') {
+          return new Response(
+            JSON.stringify({
+              status: 'success',
+              data: [
+                {
+                  security_id: '2885',
+                  symbol: 'RELIANCE',
+                  isin: 'INE002A01018',
+                  total_qty: 10,
+                  avg_price: 2500,
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.startsWith('https://api.indstocks.com/market/quotes/full?')) {
+          return new Response(
+            JSON.stringify({
+              status: 'success',
+              data: { NSE_2885: { live_price: 3000 } },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.startsWith('https://api.indmoney.com/global/v1/portfolio')) {
+          return new Response(
+            JSON.stringify({
+              status: 'success',
+              data: {
+                holdings: [
+                  {
+                    security_id: '116532',
+                    symbol: 'AAPL',
+                    quantity: 2,
+                    avg_price: 200,
+                    invested_amount: 400,
+                    is_active: true,
+                  },
+                  {
+                    security_id: '116533',
+                    symbol: 'VTI',
+                    quantity: 1,
+                    avg_price: 250,
+                    invested_amount: 250,
+                    is_active: true,
+                  },
+                ],
+                has_more: false,
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        if (url.startsWith('https://api.indmoney.com/global/v1/market/quotes/ltp?')) {
+          return new Response(
+            JSON.stringify({
+              status: 'success',
+              data: {
+                '116532': { security_id: '116532', symbol: 'AAPL', live_price: 250 },
+                '116533': { security_id: '116533', symbol: 'VTI', live_price: 300 },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        throw new Error(`Unexpected INDmoney URL: ${url}`);
+      });
+
+      const upstoxAdapter = new UpstoxAdapter(() => ({
+        async getHoldings() {
+          return { status: 'success', data: [] };
+        },
+        async getMutualFundHoldings() {
+          return { status: 'success', data: [] };
+        },
+        async getUsHoldings() {
+          return {
+            status: 'success',
+            data: [
+              {
+                instrument_key: 'US_EQ|AAPL',
+                trading_symbol: 'AAPL',
+                company_name: 'Apple Inc.',
+                exchange: 'US_EQ',
+                average_price: 180,
+                quantity: 1,
+                invested_value: 180,
+                last_price: 250,
+                current_value: 250,
+                pnl: 70,
+              },
+            ],
+          };
+        },
+        async exchangeToken() {
+          return {};
+        },
+      }));
+
+      const portfolioService = new PortfolioService(
+        store,
+        zerodhaAdapterPlaceholder(),
+        upstoxAdapter,
+        undefined,
+        indmoneyAdapter,
+        fxService
+      );
+      const { app } = createApp({ store, portfolioService });
+
+      await invokeApp(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'indmoney',
+          tag: 'Personal',
+          accessToken: 'ind_tok',
+        },
+      });
+      await invokeApp(app, {
+        method: 'POST',
+        path: '/api/settings/accounts',
+        body: {
+          broker: 'upstox',
+          tag: 'Dad',
+          accessToken: 'upstox_tok',
+        },
+      });
+
+      const syncRes = await invokeApp<PortfolioSnapshot>(app, {
+        method: 'POST',
+        path: '/api/portfolio/sync',
+      });
+      assert.equal(syncRes.status, 200);
+
+      // Domestic holdings: RELIANCE invested=25000, current=30000
+      assert.equal(syncRes.body.holdings.length, 1);
+      assert.equal(syncRes.body.holdings[0].symbol, 'RELIANCE');
+
+      // Foreign holdings: AAPL merged across INDmoney (2) + Upstox (1) = 3 shares ($580 invested, $750 current)
+      // plus VTI ($250 invested, $300 current) => Foreign USD total: $830 invested, $1050 current, +$220 returns
+      assert.ok(syncRes.body.foreignHoldings);
+      assert.equal(syncRes.body.foreignHoldings.length, 2);
+      const aapl = syncRes.body.foreignHoldings.find((h) => h.symbol === 'AAPL');
+      assert.ok(aapl);
+      assert.equal(aapl.name, 'Apple Inc.');
+      assert.equal(aapl.quantity, 3);
+      assert.equal(aapl.invested, 580);
+      assert.equal(aapl.current, 750);
+      assert.deepEqual(aapl.brokers, ['indmoney', 'upstox']);
+
+      assert.ok(syncRes.body.foreignSummary);
+      assert.equal(syncRes.body.foreignSummary.totalInvested, 830);
+      assert.equal(syncRes.body.foreignSummary.totalValue, 1050);
+      assert.equal(syncRes.body.foreignSummary.totalReturns, 220);
+
+      // FX rate = 85 INR/USD => Foreign in INR: invested = 70550, current = 89250
+      // Overall top summary in INR = Domestic + Foreign*85 => invested = 95550, current = 119250
+      assert.equal(syncRes.body.fxRate?.usdToInr, 85);
+      assert.equal(syncRes.body.summary.totalInvested, 95550);
+      assert.equal(syncRes.body.summary.totalValue, 119250);
+      assert.equal(syncRes.body.summary.totalReturns, 23700);
+      assert.equal(syncRes.body.summary.holdingsCount, 3);
+
+      // Tag filter for 'Dad' shows only Upstox AAPL foreign holding (0 domestic, $180->$250, INR 15300->21250)
+      const dadOnly = filterPortfolioByTags(syncRes.body, ['Dad']);
+      assert.equal(dadOnly.holdings.length, 0);
+      assert.equal(dadOnly.foreignHoldings?.length, 1);
+      assert.equal(dadOnly.foreignSummary?.totalInvested, 180);
+      assert.equal(dadOnly.foreignSummary?.totalValue, 250);
+      assert.equal(dadOnly.summary.totalInvested, 15300);
+      assert.equal(dadOnly.summary.totalValue, 21250);
+
+      // System prompt includes foreign holdings in both normal and privacy modes
+      const normalPrompt = buildPortfolioSystemPrompt(syncRes.body);
+      assert.ok(normalPrompt.includes('FOREIGN HOLDINGS (USD, FX 1 USD = ₹85.00)'));
+      assert.ok(normalPrompt.includes('Apple Inc.'));
+
+      const privacyPrompt = buildPortfolioSystemPrompt(syncRes.body, { privacyMode: true });
+      assert.ok(privacyPrompt.includes('FOREIGN HOLDINGS (USD / GLOBAL, PERCENTAGES ONLY)'));
+      assert.equal(privacyPrompt.includes('$'), false);
+      assert.equal(privacyPrompt.includes('₹'), false);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+function zerodhaAdapterPlaceholder() {
+  return new ZerodhaAdapter();
+}

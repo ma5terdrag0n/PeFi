@@ -6,6 +6,12 @@ const inrFormatter = new Intl.NumberFormat('en-IN', {
   maximumFractionDigits: 2,
 });
 
+const usdFormatter = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 2,
+});
+
 export function formatINR(value: number): string {
   return inrFormatter.format(Number.isFinite(value) ? value : 0);
 }
@@ -14,6 +20,24 @@ export function formatSignedINR(value: number): string {
   const safe = Number.isFinite(value) ? value : 0;
   const prefix = safe > 0 ? '+' : '';
   return `${prefix}${inrFormatter.format(safe)}`;
+}
+
+export function formatUSD(value: number): string {
+  return usdFormatter.format(Number.isFinite(value) ? value : 0);
+}
+
+export function formatSignedUSD(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  const prefix = safe > 0 ? '+' : '';
+  return `${prefix}${usdFormatter.format(safe)}`;
+}
+
+export function formatForeignQuantity(value: number): string {
+  const safe = Number.isFinite(value) ? value : 0;
+  return safe.toLocaleString('en-US', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 4,
+  });
 }
 
 export function formatPct(value: number): string {
@@ -46,6 +70,7 @@ export function formatShortDate(iso?: string): string {
 export function brokerLabel(broker: string): string {
   if (broker === 'zerodha') return 'Zerodha';
   if (broker === 'upstox') return 'Upstox';
+  if (broker === 'indmoney') return 'INDmoney';
   if (broker === 'demo') return 'Demo';
   return broker;
 }

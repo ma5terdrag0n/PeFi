@@ -351,8 +351,8 @@ export function SettingsPage() {
                 Broker API Connections
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Add Zerodha or Upstox accounts for yourself or family members using unique tags per
-                broker.
+                Add Zerodha, Upstox, or INDmoney accounts for yourself or family members using
+                unique tags per broker.
               </p>
             </div>
           </div>
@@ -377,8 +377,8 @@ export function SettingsPage() {
                 No broker accounts configured yet
               </p>
               <p className="mt-1 max-w-md text-xs text-slate-500 dark:text-slate-400">
-                Click <strong>Add Broker API</strong> to connect a Zerodha Kite or Upstox account,
-                or enable Demo Mode below to explore sample holdings.
+                Click <strong>Add Broker API</strong> to connect a Zerodha Kite, Upstox, or
+                INDmoney account, or enable Demo Mode below to explore sample holdings.
               </p>
             </div>
           ) : (
@@ -387,12 +387,18 @@ export function SettingsPage() {
                 const isBusy = busyAccountId === acct.id;
                 const usesTotp =
                   (acct.broker === 'upstox' && acct.hasTotpSecret && acct.hasPin) ||
+                  (acct.broker === 'indmoney' &&
+                    acct.hasApiKey &&
+                    acct.hasTotpSecret &&
+                    acct.hasPin) ||
                   (acct.broker === 'zerodha' &&
                     acct.hasTotpSecret &&
                     acct.hasPassword &&
                     Boolean(acct.userId));
                 const canLogin =
-                  acct.hasApiKey && (acct.hasApiSecret || (acct.broker === 'upstox' && usesTotp));
+                  acct.hasApiKey &&
+                  (acct.hasApiSecret ||
+                    ((acct.broker === 'upstox' || acct.broker === 'indmoney') && usesTotp));
                 return (
                   <div
                     key={acct.id}
@@ -401,7 +407,11 @@ export function SettingsPage() {
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-slate-900 dark:text-white">
-                          {acct.broker === 'zerodha' ? 'Zerodha Kite' : 'Upstox API v2'}
+                          {acct.broker === 'zerodha'
+                            ? 'Zerodha Kite'
+                            : acct.broker === 'upstox'
+                              ? 'Upstox API v2'
+                              : 'INDmoney (INDstocks)'}
                         </span>
 
                         <span className="inline-flex items-center gap-1 rounded-full bg-indigo-500/10 px-2.5 py-0.5 text-xs font-medium text-indigo-700 ring-1 ring-indigo-500/25 dark:bg-indigo-500/15 dark:text-indigo-300">
@@ -448,7 +458,7 @@ export function SettingsPage() {
                         )}
                         {acct.apiKeyMasked && (
                           <span>
-                            API Key:{' '}
+                            {acct.broker === 'indmoney' ? 'Client ID' : 'API Key'}:{' '}
                             <code className="font-mono text-slate-800 dark:text-slate-200">
                               {acct.apiKeyMasked}
                             </code>
@@ -473,7 +483,9 @@ export function SettingsPage() {
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {usesTotp &&
                       acct.hasApiKey &&
-                      (acct.broker === 'upstox' || acct.hasApiSecret) ? (
+                      (acct.broker === 'upstox' ||
+                        acct.broker === 'indmoney' ||
+                        acct.hasApiSecret) ? (
                         <button
                           type="button"
                           disabled={isBusy}

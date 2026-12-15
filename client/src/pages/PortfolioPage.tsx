@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
+import { ForeignHoldingsSection } from '../components/ForeignHoldingsSection';
 import { HoldingsTable } from '../components/HoldingsTable';
 import { PortfolioCharts } from '../components/PortfolioCharts';
 import { PortfolioChatPane, type QueuedChatPrompt } from '../components/PortfolioChatPane';
@@ -51,40 +52,13 @@ function getInitialHideAmounts(): boolean {
   }
 }
 
-function aggregateFilteredView(
-  snapshot: PortfolioSnapshot | null,
-  selectedTags: string[]
-): { holdings: AggregatedHolding[]; summary: PortfolioSummary } {
-  if (!snapshot) {
-    return {
-      holdings: [],
-      summary: {
-        totalValue: 0,
-        totalInvested: 0,
-        totalReturns: 0,
-        totalReturnsPct: 0,
-        holdingsCount: 0,
-      },
-    };
-  }
-
-  if (selectedTags.length === 0) {
-    return {
-      holdings: [],
-      summary: {
-        totalValue: 0,
-        totalInvested: 0,
-        totalReturns: 0,
-        totalReturnsPct: 0,
-        holdingsCount: 0,
-      },
-    };
-  }
-
-  const tagSet = new Set(selectedTags);
+function filterHoldingsByTagSet(
+  sourceHoldings: AggregatedHolding[],
+  tagSet: Set<string>
+): AggregatedHolding[] {
   const holdings: AggregatedHolding[] = [];
 
-  for (const h of snapshot.holdings) {
+  for (const h of sourceHoldings) {
     const matchingBreakdown = h.breakdown.filter((b) => tagSet.has(b.tag));
     if (matchingBreakdown.length === 0) continue;
 
@@ -124,19 +98,102 @@ function aggregateFilteredView(
     });
   }
 
+  return holdings;
+}
+
+function summarizeHoldings(holdings: AggregatedHolding[]): PortfolioSummary {
   const totalInvested = holdings.reduce((sum, h) => sum + h.invested, 0);
   const totalValue = holdings.reduce((sum, h) => sum + h.current, 0);
   const totalReturns = totalValue - totalInvested;
   const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
 
   return {
+    totalValue,
+    totalInvested,
+    totalReturns,
+    totalReturnsPct,
+    holdingsCount: holdings.length,
+  };
+}
+
+function convertHoldingsToInr(
+  foreignHoldings: AggregatedHolding[],
+  usdToInr: number
+): AggregatedHolding[] {
+  if (!Number.isFinite(usdToInr) || usdToInr <= 0) return [];
+  return foreignHoldings.map((h) => ({
+    ...h,
+    currency: 'INR',
+    averagePrice: h.averagePrice * usdToInr,
+    lastPrice: h.lastPrice * usdToInr,
+    invested: h.invested * usdToInr,
+    current: h.current * usdToInr,
+    returns: h.returns * usdToInr,
+    breakdown: h.breakdown.map((b) => ({
+      ...b,
+      invested: b.invested * usdToInr,
+      current: b.current * usdToInr,
+      returns: b.returns * usdToInr,
+      lastPrice: b.lastPrice * usdToInr,
+    })),
+  }));
+}
+
+function aggregateFilteredView(
+  snapshot: PortfolioSnapshot | null,
+  selectedTags: string[]
+): {
+  holdings: AggregatedHolding[];
+  foreignHoldings: AggregatedHolding[];
+  foreignSummary: PortfolioSummary;
+  chartHoldings: AggregatedHolding[];
+  summary: PortfolioSummary;
+} {
+  const emptySummary: PortfolioSummary = {
+    totalValue: 0,
+    totalInvested: 0,
+    totalReturns: 0,
+    totalReturnsPct: 0,
+    holdingsCount: 0,
+  };
+
+  if (!snapshot || selectedTags.length === 0) {
+    return {
+      holdings: [],
+      foreignHoldings: [],
+      foreignSummary: emptySummary,
+      chartHoldings: [],
+      summary: emptySummary,
+    };
+  }
+
+  const tagSet = new Set(selectedTags);
+  const holdings = filterHoldingsByTagSet(snapshot.holdings, tagSet);
+  const foreignHoldings = filterHoldingsByTagSet(snapshot.foreignHoldings ?? [], tagSet);
+  const foreignSummary = summarizeHoldings(foreignHoldings);
+
+  const usdToInr = snapshot.fxRate?.usdToInr ?? 0;
+  const foreignInInr = convertHoldingsToInr(foreignHoldings, usdToInr);
+  const chartHoldings = [...holdings, ...foreignInInr];
+
+  const domesticSummary = summarizeHoldings(holdings);
+  const rate = Number.isFinite(usdToInr) && usdToInr > 0 ? usdToInr : 0;
+  const totalInvested = domesticSummary.totalInvested + foreignSummary.totalInvested * rate;
+  const totalValue = domesticSummary.totalValue + foreignSummary.totalValue * rate;
+  const totalReturns = totalValue - totalInvested;
+  const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
+
+  return {
     holdings,
+    foreignHoldings,
+    foreignSummary,
+    chartHoldings,
     summary: {
       totalValue,
       totalInvested,
       totalReturns,
       totalReturnsPct,
-      holdingsCount: holdings.length,
+      holdingsCount: holdings.length + foreignHoldings.length,
     },
   };
 }
@@ -236,17 +293,20 @@ export function PortfolioPage() {
     setSelectedTags([]);
   }
 
-  const { holdings: filteredHoldings, summary: filteredSummary } = useMemo(
-    () => aggregateFilteredView(snapshot, selectedTags),
-    [snapshot, selectedTags]
-  );
+  const {
+    holdings: filteredHoldings,
+    foreignHoldings: filteredForeignHoldings,
+    foreignSummary: filteredForeignSummary,
+    chartHoldings,
+    summary: filteredSummary,
+  } = useMemo(() => aggregateFilteredView(snapshot, selectedTags), [snapshot, selectedTags]);
 
   const isConnected = (snapshot?.connectedAccounts?.length ?? snapshot?.connectedBrokers.length ?? 0) > 0;
   const activeTagsParam = allTagsSelected ? undefined : selectedTags;
   const topInsight = useMemo(() => {
-    if (!isConnected || filteredHoldings.length === 0) return null;
-    return buildPortfolioInsights(filteredHoldings, filteredSummary, activeTagsParam)[0] ?? null;
-  }, [isConnected, filteredHoldings, filteredSummary, activeTagsParam]);
+    if (!isConnected || chartHoldings.length === 0) return null;
+    return buildPortfolioInsights(chartHoldings, filteredSummary, activeTagsParam)[0] ?? null;
+  }, [isConnected, chartHoldings, filteredSummary, activeTagsParam]);
   const brokerErrors =
     snapshot?.brokerStatuses.filter((b) => b.status !== 'ok') ?? [];
   const tagStatusMap = useMemo(() => buildTagFetchStatusMap(snapshot), [snapshot]);
@@ -300,7 +360,7 @@ export function PortfolioPage() {
                 <span>Last synced {formatTimestamp(snapshot?.lastSyncedAt)}</span>
               </>
             ) : (
-              <span>Connect Zerodha or Upstox to view your aggregated investments</span>
+              <span>Connect Zerodha, Upstox, or INDmoney to view your aggregated investments</span>
             )}
           </div>
         </div>
@@ -391,9 +451,9 @@ export function PortfolioPage() {
                 Connect a broker API to get started
               </h2>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                No broker API is connected yet. Add one or more Zerodha Kite or Upstox accounts
-                with custom tags in Settings so PeFi can securely fetch, aggregate, and filter
-                your stocks and mutual funds.
+                No broker API is connected yet. Add one or more Zerodha Kite, Upstox, or INDmoney
+                accounts with custom tags in Settings so PeFi can securely fetch, aggregate, and
+                filter your stocks and mutual funds.
               </p>
 
               <div className="mt-6 flex flex-wrap items-center gap-3">
@@ -525,6 +585,9 @@ export function PortfolioPage() {
                     </div>
                     <div className="mt-1 text-xs text-slate-500">
                       Across {filteredSummary.holdingsCount} holdings
+                      {filteredForeignHoldings.length > 0
+                        ? ` (incl. ${filteredForeignHoldings.length} foreign)`
+                        : ''}
                     </div>
                   </div>
 
@@ -535,7 +598,11 @@ export function PortfolioPage() {
                     <div className="mt-2 font-mono text-2xl font-semibold text-slate-800 dark:text-slate-100">
                       {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalInvested)}
                     </div>
-                    <div className="mt-1 text-xs text-slate-500">Cost basis for selected tags</div>
+                    <div className="mt-1 text-xs text-slate-500">
+                      {filteredForeignHoldings.length > 0 && snapshot?.fxRate?.usdToInr
+                        ? `INR total @ ₹${snapshot.fxRate.usdToInr.toFixed(2)}/USD`
+                        : 'Cost basis for selected tags'}
+                    </div>
                   </div>
 
                   <div className="p-5">
@@ -609,18 +676,32 @@ export function PortfolioPage() {
 
               {/* Distribution & Growth Charts */}
               <PortfolioCharts
-                holdings={filteredHoldings}
+                holdings={chartHoldings}
                 availableTags={availableTags}
                 selectedTags={selectedTags}
                 hideAmounts={hideAmounts}
               />
 
-              {/* Scrollable Holdings Table (10 visible rows, scroll for more, sortable) */}
+              {/* Scrollable Domestic Holdings Table (10 visible rows, scroll for more, sortable) */}
               <HoldingsTable
                 holdings={filteredHoldings}
                 brokerStatuses={snapshot?.brokerStatuses}
                 hideAmounts={hideAmounts}
               />
+
+              {/* Foreign Investments (Aggregate + INR/USD Toggle + Table) */}
+              {((snapshot?.foreignHoldings?.length ?? 0) > 0 ||
+                snapshot?.connectedBrokers.some(
+                  (b) => b === 'indmoney' || b === 'upstox'
+                )) && (
+                <ForeignHoldingsSection
+                  holdings={filteredForeignHoldings}
+                  summary={filteredForeignSummary}
+                  fxRate={snapshot?.fxRate}
+                  brokerStatuses={snapshot?.brokerStatuses}
+                  hideAmounts={hideAmounts}
+                />
+              )}
             </>
           )}
           </div>
@@ -629,8 +710,10 @@ export function PortfolioPage() {
         {/* Right Pane: LLM Agent */}
         <div className="min-w-0 xl:h-full xl:min-h-0">
           <PortfolioChatPane
-            hasPortfolioData={isConnected && filteredHoldings.length > 0}
-            holdings={filteredHoldings}
+            hasPortfolioData={
+              isConnected && (filteredHoldings.length > 0 || filteredForeignHoldings.length > 0)
+            }
+            holdings={chartHoldings}
             summary={filteredSummary}
             selectedTags={activeTagsParam}
             expanded={chatExpanded}

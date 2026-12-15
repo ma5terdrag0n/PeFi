@@ -54,6 +54,16 @@ export function normalizeStoreData(raw: Partial<PersistedStoreData>): PersistedS
         enabled: u.enabled ?? true,
       });
     }
+    if (raw.brokers.indmoney) {
+      const im = raw.brokers.indmoney;
+      accounts.push({
+        ...im,
+        id: im.id || 'indmoney-default',
+        broker: 'indmoney',
+        tag: im.tag?.trim() || 'Default',
+        enabled: im.enabled ?? true,
+      });
+    }
     if (!demo && raw.brokers.demo) {
       demo = raw.brokers.demo;
     }
@@ -65,6 +75,7 @@ export function normalizeStoreData(raw: Partial<PersistedStoreData>): PersistedS
     demo,
     pendingOAuth: raw.pendingOAuth,
     llm: raw.llm,
+    fxCache: raw.fxCache,
     portfolioCache: raw.portfolioCache,
     accountHoldingsCache: raw.accountHoldingsCache,
     chatSessions: Array.isArray(raw.chatSessions) ? raw.chatSessions : undefined,

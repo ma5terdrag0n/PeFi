@@ -5,7 +5,10 @@ import { BrokerApiError } from './types.js';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 function brokerDisplayName(broker: BrokerId): string {
-  return broker === 'zerodha' ? 'Zerodha' : broker === 'upstox' ? 'Upstox' : 'Broker';
+  if (broker === 'zerodha') return 'Zerodha';
+  if (broker === 'upstox') return 'Upstox';
+  if (broker === 'indmoney') return 'INDmoney';
+  return 'Broker';
 }
 
 /**

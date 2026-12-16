@@ -2,6 +2,11 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, KeyRound, X } from 'lucide-react';
 import { api, type BrokerAccountPayload } from '../api/client';
 import type { ConnectableBrokerId, MaskedBrokerAccount, MaskedSettingsResponse } from '../types';
+import {
+  syncBrokerAnalyticsProperties,
+  trackBrokerRegistered,
+  type BrokerAuthMethod,
+} from '../utils/analytics';
 
 interface BrokerAccountModalProps {
   mode: 'add' | 'edit';
@@ -207,6 +212,19 @@ export function BrokerAccountModal({
     setError(null);
     try {
       const result = await saveAccount();
+      if (mode === 'add') {
+        const authMethod: BrokerAuthMethod = result.account.hasTotpSecret
+          ? 'totp'
+          : accessToken.trim()
+            ? 'access_token'
+            : 'oauth';
+        trackBrokerRegistered({
+          broker: effectiveBroker,
+          authMethod,
+          accounts: result.settings.accounts,
+        });
+      }
+      syncBrokerAnalyticsProperties(result.settings.accounts, result.settings.demo.connected);
       const brokerName =
         effectiveBroker === 'zerodha'
           ? 'Zerodha Kite'
@@ -234,6 +252,15 @@ export function BrokerAccountModal({
     try {
       const result = await saveAccount();
       const targetAccount = result.account;
+      if (mode === 'add') {
+        trackBrokerRegistered({
+          broker: effectiveBroker,
+          authMethod: 'oauth',
+          accounts: result.settings.accounts,
+          useBeacon: true,
+        });
+      }
+      syncBrokerAnalyticsProperties(result.settings.accounts, result.settings.demo.connected);
       sessionStorage.setItem(
         'pefi_oauth_pending',
         JSON.stringify({ broker: targetAccount.broker, accountId: targetAccount.id })

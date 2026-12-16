@@ -34,6 +34,7 @@ import {
   MASKED_AMOUNT,
 } from '../utils/format';
 import { summarizeHoldings } from '../utils/holdings';
+import { trackAiAgentOpened } from '../utils/analytics';
 import {
   loadCachedSelectedTags,
   resolveSelectedTags,
@@ -659,13 +660,15 @@ export function PortfolioPage({
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        trackAiAgentOpened({ trigger: 'insight_bridge' });
                         setQueuedChatPrompt({
                           id: Date.now(),
                           text: topInsight.prompt,
                           expand: true,
-                        })
-                      }
+                          source: 'insight_card',
+                        });
+                      }}
                       className="group inline-flex shrink-0 items-center gap-1.5 font-medium text-slate-900 transition-colors hover:text-slate-600 dark:text-slate-100 dark:hover:text-white"
                     >
                       <span>Explore in AI Agent</span>

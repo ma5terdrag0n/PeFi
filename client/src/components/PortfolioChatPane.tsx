@@ -39,6 +39,12 @@ import {
   resolveInitialChatSession,
   saveCachedChatState,
 } from '../utils/chatSessionState';
+import {
+  trackAiAgentInteraction,
+  trackAiAgentInteractionResult,
+  trackAiAgentModelChanged,
+  type AiInteractionSource,
+} from '../utils/analytics';
 import { ChatMarkdown } from './ChatMarkdown';
 
 const AI_PRIVACY_STORAGE_KEY = 'pefi-ai-privacy-mode';
@@ -68,6 +74,7 @@ export interface QueuedChatPrompt {
   id: number;
   text: string;
   expand?: boolean;
+  source?: AiInteractionSource;
 }
 
 interface PortfolioChatPaneProps {
@@ -276,6 +283,10 @@ export function PortfolioChatPane({
       // Ignore storage failures
     }
     setStatus((prev) => (prev ? { ...prev, model: nextModel } : prev));
+    trackAiAgentModelChanged({
+      provider: status?.provider ?? 'gemini',
+      model: nextModel,
+    });
     if (status?.configured) {
       void api
         .saveLlmConfig({
@@ -289,13 +300,21 @@ export function PortfolioChatPane({
   }
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (text: string, source: AiInteractionSource = 'manual_input') => {
       const trimmed = text.trim();
       if (!trimmed || loading) return;
 
       hasInteractedRef.current = true;
       setHistoryOpen(false);
       setError(null);
+
+      trackAiAgentInteraction({
+        source,
+        model: activeModel,
+        privacyMode,
+        isNewSession: !activeSessionId,
+        selectedTagsCount: selectedTags?.length ?? 0,
+      });
 
       const priorMessages = messages;
       const userMessage: ChatMessage = {
@@ -315,6 +334,11 @@ export function PortfolioChatPane({
           selectedTags,
           privacyMode,
           model: activeModel,
+        });
+        trackAiAgentInteractionResult({
+          source,
+          model: response.model || activeModel,
+          status: 'success',
         });
         if (response.session) {
           const savedSession = response.session;
@@ -348,6 +372,11 @@ export function PortfolioChatPane({
           ]);
         }
       } catch (err) {
+        trackAiAgentInteractionResult({
+          source,
+          model: activeModel,
+          status: 'error',
+        });
         setError((err as Error).message);
       } finally {
         setLoading(false);
@@ -369,7 +398,7 @@ export function PortfolioChatPane({
     }
 
     if (status.configured) {
-      void sendMessage(queuedPrompt.text);
+      void sendMessage(queuedPrompt.text, queuedPrompt.source ?? 'insight_card');
     } else {
       setInput(queuedPrompt.text);
     }
@@ -423,7 +452,7 @@ export function PortfolioChatPane({
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      void sendMessage(input);
+      void sendMessage(input, 'manual_input');
     }
   }
 
@@ -799,7 +828,7 @@ export function PortfolioChatPane({
                       key={item.id}
                       type="button"
                       disabled={!status?.configured || loading}
-                      onClick={() => void sendMessage(item.prompt)}
+                      onClick={() => void sendMessage(item.prompt, 'starter_prompt')}
                       className="group flex w-full flex-col rounded-xl border border-slate-300/85 bg-white p-3 text-left shadow-2xs transition-all hover:border-slate-400 hover:bg-slate-50/60 hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700/80 dark:bg-slate-950/65 dark:hover:border-slate-500 dark:hover:bg-slate-800/75"
                     >
                       <div className="flex w-full items-center justify-between gap-2">
@@ -867,7 +896,7 @@ export function PortfolioChatPane({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void sendMessage(input);
+          void sendMessage(input, 'manual_input');
         }}
         className="shrink-0 border-t border-slate-200 bg-slate-50/90 p-3 dark:border-slate-700/80 dark:bg-slate-800/45"
       >
@@ -878,7 +907,7 @@ export function PortfolioChatPane({
                 <button
                   key={followUp.label}
                   type="button"
-                  onClick={() => void sendMessage(followUp.prompt)}
+                  onClick={() => void sendMessage(followUp.prompt, 'follow_up')}
                   className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-500 dark:hover:text-white"
                 >
                   {followUp.label}

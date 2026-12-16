@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { Bot, Menu, TrendingUp } from 'lucide-react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { api } from './api/client';
 import { Sidebar } from './components/Sidebar';
 import { PortfolioPage } from './pages/PortfolioPage';
 import { SettingsPage } from './pages/SettingsPage';
+import {
+  isAnalyticsEnabled,
+  syncAiAgentAnalyticsProperties,
+  syncBrokerAnalyticsProperties,
+  trackAiAgentOpened,
+  trackPageView,
+  type AiOpenTrigger,
+} from './utils/analytics';
 
 interface HomeRouteProps {
   chatExpanded: boolean;
@@ -38,11 +47,26 @@ export function App() {
       setChatExpanded(false);
     }
     prevPathnameRef.current = location.pathname;
+    trackPageView(location.pathname, document.title);
   }, [location.pathname]);
 
-  function handleOpenAiAgent() {
+  useEffect(() => {
+    if (!isAnalyticsEnabled()) return;
+    api
+      .getSettings()
+      .then((settings) => {
+        syncBrokerAnalyticsProperties(settings.accounts, settings.demo.connected);
+        syncAiAgentAnalyticsProperties(settings.llm.configured);
+      })
+      .catch(() => {
+        // Ignore analytics property sync failures
+      });
+  }, []);
+
+  function handleOpenAiAgent(trigger: AiOpenTrigger = 'sidebar') {
     setMobileNavOpen(false);
     setChatExpanded(true);
+    trackAiAgentOpened({ trigger });
     if (location.pathname !== '/') {
       navigate('/');
     }
@@ -77,7 +101,7 @@ export function App() {
       <Sidebar
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
-        onOpenAiAgent={handleOpenAiAgent}
+        onOpenAiAgent={() => handleOpenAiAgent('sidebar')}
         isAiAgentOpen={chatExpanded}
       />
 
@@ -101,7 +125,7 @@ export function App() {
       {!chatExpanded && !mobileNavOpen && (
         <button
           type="button"
-          onClick={handleOpenAiAgent}
+          onClick={() => handleOpenAiAgent('mobile_fab')}
           aria-label="Open Portfolio AI Agent"
           title="Open Portfolio AI Agent"
           className="fixed bottom-4 left-4 z-30 flex h-11 w-11 items-center justify-center rounded-2xl border border-slate-200 bg-slate-900 text-white shadow-lg transition-transform hover:scale-105 active:scale-95 md:hidden dark:border-slate-700 dark:bg-slate-100 dark:text-slate-900"

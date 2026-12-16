@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
+  BarChart2,
   Bot,
   CheckCircle2,
   ExternalLink,
@@ -15,7 +16,23 @@ import {
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../api/client';
 import { BrokerAccountModal } from '../components/BrokerAccountModal';
-import type { LlmProviderId, MaskedBrokerAccount, MaskedSettingsResponse } from '../types';
+import type {
+  ConnectableBrokerId,
+  LlmProviderId,
+  MaskedBrokerAccount,
+  MaskedSettingsResponse,
+} from '../types';
+import {
+  isAnalyticsConfigured,
+  isAnalyticsOptedOut,
+  setAnalyticsOptOut,
+  syncAiAgentAnalyticsProperties,
+  syncBrokerAnalyticsProperties,
+  trackAiAgentConnectionTested,
+  trackAiAgentSetup,
+  trackBrokerOAuthConnected,
+  trackBrokerRemoved,
+} from '../utils/analytics';
 import { brokerLabel, formatTimestamp } from '../utils/format';
 
 export function SettingsPage() {
@@ -37,11 +54,23 @@ export function SettingsPage() {
   const [customModel, setCustomModel] = useState('');
   const [llmSaving, setLlmSaving] = useState(false);
   const [llmTesting, setLlmTesting] = useState(false);
+  const [analyticsOptedOut, setAnalyticsOptedOutState] = useState<boolean>(() =>
+    isAnalyticsOptedOut()
+  );
+  const analyticsConfigured = isAnalyticsConfigured();
 
-  const loadSettings = useCallback(async () => {
+  const loadSettings = useCallback(async (oauthConnectedBroker?: ConnectableBrokerId) => {
     try {
       const data = await api.getSettings();
       setSettings(data);
+      syncBrokerAnalyticsProperties(data.accounts, data.demo.connected);
+      syncAiAgentAnalyticsProperties(data.llm.configured);
+      if (oauthConnectedBroker) {
+        trackBrokerOAuthConnected({
+          broker: oauthConnectedBroker,
+          accounts: data.accounts,
+        });
+      }
       setLlmProvider(data.llm.provider);
       const suggested =
         data.llm.availableProviders.find((p) => p.id === data.llm.provider)?.suggestedModels ?? [];
@@ -90,14 +119,14 @@ export function SettingsPage() {
     if (zerodhaState === 'connected') {
       setToast({ type: 'success', text: 'Zerodha Kite login completed and session saved!' });
       setSearchParams({}, { replace: true });
-      void loadSettings();
+      void loadSettings('zerodha');
       return;
     }
 
     if (upstoxState === 'connected') {
       setToast({ type: 'success', text: 'Upstox login completed and session saved!' });
       setSearchParams({}, { replace: true });
-      void loadSettings();
+      void loadSettings('upstox');
       return;
     }
 
@@ -133,6 +162,8 @@ export function SettingsPage() {
         })
         .then(({ account, settings: updated }) => {
           setSettings(updated);
+          syncBrokerAnalyticsProperties(updated.accounts, updated.demo.connected);
+          trackBrokerOAuthConnected({ broker: account.broker, accounts: updated.accounts });
           const who = account.userName || account.userId;
           setToast({
             type: 'success',
@@ -163,6 +194,8 @@ export function SettingsPage() {
         })
         .then(({ account, settings: updated }) => {
           setSettings(updated);
+          syncBrokerAnalyticsProperties(updated.accounts, updated.demo.connected);
+          trackBrokerOAuthConnected({ broker: account.broker, accounts: updated.accounts });
           const who = account.userName || account.userId;
           setToast({
             type: 'success',
@@ -223,6 +256,8 @@ export function SettingsPage() {
     try {
       const updated = await api.deleteAccount(account.id);
       setSettings(updated);
+      trackBrokerRemoved({ broker: account.broker, accounts: updated.accounts });
+      syncBrokerAnalyticsProperties(updated.accounts, updated.demo.connected);
       setToast({
         type: 'success',
         text: `Removed ${brokerLabel(account.broker)} account "${account.tag}".`,
@@ -240,6 +275,7 @@ export function SettingsPage() {
     try {
       const updated = await api.setDemoMode(!settings.demo.connected);
       setSettings(updated);
+      syncBrokerAnalyticsProperties(updated.accounts, updated.demo.connected);
       setToast({
         type: 'success',
         text: updated.demo.connected
@@ -263,6 +299,9 @@ export function SettingsPage() {
       return;
     }
 
+    const isInitialSetup = !(settings?.llm.configured ?? false);
+    const apiKeyUpdated = Boolean(llmApiKey.trim());
+
     setLlmSaving(true);
     setToast(null);
     try {
@@ -273,6 +312,13 @@ export function SettingsPage() {
       });
       setSettings(updated);
       setLlmApiKey('');
+      trackAiAgentSetup({
+        provider: updated.llm.provider,
+        model: updated.llm.model,
+        isInitialSetup,
+        apiKeyUpdated,
+      });
+      syncAiAgentAnalyticsProperties(updated.llm.configured);
       setToast({
         type: 'success',
         text: `LLM configuration saved (${updated.llm.provider} / ${updated.llm.model}).`,
@@ -287,18 +333,47 @@ export function SettingsPage() {
   async function handleTestLlm() {
     setLlmTesting(true);
     setToast(null);
+    const targetModel = resolvedModel() || settings?.llm.model || 'gemini-2.5-flash';
     try {
       const result = await api.testLlmConnection({
         provider: llmProvider,
         apiKey: llmApiKey || undefined,
         model: resolvedModel() || undefined,
       });
+      trackAiAgentConnectionTested({
+        provider: llmProvider,
+        model: targetModel,
+        success: true,
+      });
       setToast({ type: 'success', text: result.message });
     } catch (err) {
+      trackAiAgentConnectionTested({
+        provider: llmProvider,
+        model: targetModel,
+        success: false,
+      });
       setToast({ type: 'error', text: (err as Error).message });
     } finally {
       setLlmTesting(false);
     }
+  }
+
+  function handleToggleAnalytics() {
+    const nextOptOut = !analyticsOptedOut;
+    setAnalyticsOptOut(nextOptOut);
+    setAnalyticsOptedOutState(nextOptOut);
+    if (!nextOptOut && settings) {
+      syncBrokerAnalyticsProperties(settings.accounts, settings.demo.connected);
+      syncAiAgentAnalyticsProperties(settings.llm.configured);
+    }
+    setToast({
+      type: 'success',
+      text: nextOptOut
+        ? 'Anonymous usage analytics disabled for this browser.'
+        : analyticsConfigured
+          ? 'Anonymous usage analytics enabled for this browser.'
+          : 'Preference saved (analytics remains inactive because no GA4 Measurement ID is configured).',
+    });
   }
 
   if (loading) {
@@ -695,6 +770,68 @@ export function SettingsPage() {
           </div>
           </div>
         </form>
+      </section>
+
+      {/* Privacy & Analytics */}
+      <section className="space-y-4">
+        <div className="flex items-center gap-2">
+          <BarChart2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+            Privacy &amp; Usage Analytics
+          </h2>
+        </div>
+
+        <div className={`flex flex-wrap items-center justify-between gap-4 px-5 py-4 ${cardClass}`}>
+          <div className="max-w-2xl space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Anonymous Google Analytics (GA4)
+              </h3>
+              {!analyticsConfigured ? (
+                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:ring-slate-700">
+                  Not configured in this build
+                </span>
+              ) : analyticsOptedOut ? (
+                <span className="rounded-full bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-medium text-amber-700 ring-1 ring-amber-500/30 dark:text-amber-300">
+                  Opted out
+                </span>
+              ) : (
+                <span className="rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 ring-1 ring-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300">
+                  Active
+                </span>
+              )}
+            </div>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Shares only aggregate product usage counts (first-time app opens, number of connected
+              brokers, AI agent setup, and AI interaction counts). Broker credentials, account tags,
+              portfolio amounts, and chat messages are never sent.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!analyticsOptedOut}
+            aria-label="Toggle anonymous usage analytics"
+            onClick={handleToggleAnalytics}
+            className="flex shrink-0 items-center gap-2.5 rounded-xl border border-slate-300/85 bg-slate-50 px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-100 dark:border-slate-700/80 dark:bg-slate-950/75 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
+          >
+            <span>{analyticsOptedOut ? 'Analytics Off' : 'Analytics On'}</span>
+            <span
+              className={[
+                'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors',
+                !analyticsOptedOut ? 'bg-emerald-600 dark:bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700',
+              ].join(' ')}
+            >
+              <span
+                className={[
+                  'inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow transition-transform',
+                  !analyticsOptedOut ? 'translate-x-4.5' : 'translate-x-1',
+                ].join(' ')}
+              />
+            </span>
+          </button>
+        </div>
       </section>
 
       {modalState.open && (

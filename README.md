@@ -183,6 +183,20 @@ PORT=4000
 PEFI_ENCRYPTION_KEY=your-secret-passphrase
 ```
 
+PeFi includes anonymous usage analytics via **Google Analytics 4 (`gtag.js`)** enabled by default using PeFi's public Measurement ID (`G-QDBYZ1DY6S`). To override it with your own GA4 Measurement ID (`G-...`) or GTM Container ID (`GTM-...`), or to disable analytics at build time, copy [`client/.env.example`](client/.env.example) to `client/.env`:
+
+```env
+# Optional: override with your own GA4/GTM ID, or set to "disabled"
+VITE_GA_MEASUREMENT_ID=disabled
+```
+
+- Users can opt out anytime in **Settings → Privacy & Usage Analytics** (or by setting `VITE_GA_MEASUREMENT_ID=disabled`).
+- **Tracked events & user properties** (no API keys, tokens, account tags, portfolio values, or chat text are ever sent):
+  - `webapp_first_open` (plus GA4 `first_visit`) — unique first-time webapp opens per browser
+  - `broker_registered` / `broker_oauth_connected` / `broker_removed` + user properties (`registered_brokers_count`, `connected_brokers_count`, `unique_broker_platforms_count`) — brokers registered per user
+  - `ai_agent_setup` / `ai_agent_connection_tested` + user property (`ai_agent_configured`) — AI agent setup counts
+  - `ai_agent_interaction` / `ai_agent_interaction_result` / `ai_agent_opened` / `ai_agent_model_changed` — AI agent interaction counts
+
 ### NPM Scripts
 
 | Command | Description |

@@ -191,6 +191,7 @@ VITE_GA_MEASUREMENT_ID=disabled
 ```
 
 - Users can opt out anytime in **Settings → Privacy & Usage Analytics** (or by setting `VITE_GA_MEASUREMENT_ID=disabled`).
+- For full GA4 property setup, custom dimension/metric registration, and Exploration report recipes, see [docs/GA4_ANALYTICS_SETUP.md](docs/GA4_ANALYTICS_SETUP.md).
 - **Tracked events & user properties** (no API keys, tokens, account tags, portfolio values, or chat text are ever sent):
   - `webapp_first_open` (plus GA4 `first_visit`) — unique first-time webapp opens per browser
   - `broker_registered` / `broker_oauth_connected` / `broker_removed` + user properties (`registered_brokers_count`, `connected_brokers_count`, `unique_broker_platforms_count`) — brokers registered per user

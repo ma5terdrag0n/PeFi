@@ -249,19 +249,17 @@ export function BrokerAccountModal({
     }
   }
 
-  const inputClass =
-    'w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500/50 focus:outline-none dark:border-slate-800 dark:bg-slate-950/80 dark:text-slate-100 dark:placeholder-slate-500';
-  const subInputClass =
-    'w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500/50 focus:outline-none dark:border-slate-800 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500';
+  const inputClass = 'pefi-input w-full px-3 py-2 text-xs';
+  const subInputClass = 'pefi-input w-full rounded-lg px-3 py-1.5 text-xs';
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-start justify-between gap-3">
+      <div className="pefi-scroll max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-300 bg-white p-6 shadow-2xl ring-1 ring-slate-900/5 dark:border-slate-700 dark:bg-slate-900 dark:ring-white/10">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-4 dark:border-slate-700/80">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 ring-1 ring-emerald-500/25 dark:text-emerald-400">
               <KeyRound className="h-4 w-4" />
@@ -326,8 +324,8 @@ export function BrokerAccountModal({
                       className={[
                         'rounded-xl border px-3 py-2.5 text-left transition-colors',
                         active
-                          ? 'border-emerald-500 bg-emerald-500/10 text-emerald-900 dark:text-emerald-100'
-                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700',
+                          ? 'border-emerald-500 bg-emerald-500/10 text-emerald-900 ring-1 ring-emerald-500/20 dark:text-emerald-100'
+                          : 'border-slate-300 bg-slate-50 text-slate-700 hover:border-slate-400 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-600',
                       ].join(' ')}
                     >
                       <div className="text-xs font-semibold">{opt.label}</div>
@@ -367,7 +365,7 @@ export function BrokerAccountModal({
 
             {mode === 'edit' && (
               <div className="pt-6">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300">
                   <input
                     type="checkbox"
                     checked={enabled}
@@ -441,7 +439,7 @@ export function BrokerAccountModal({
 
           {effectiveBroker === 'indmoney' && (
             <>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800/80 dark:bg-slate-950/40">
+              <div className="pefi-inset p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -607,7 +605,7 @@ export function BrokerAccountModal({
                 />
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800/80 dark:bg-slate-950/40">
+              <div className="pefi-inset p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -706,7 +704,7 @@ export function BrokerAccountModal({
 
           {effectiveBroker === 'zerodha' && (
             <>
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800/80 dark:bg-slate-950/40">
+              <div className="pefi-inset p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -820,7 +818,7 @@ export function BrokerAccountModal({
                 )}
               </div>
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] leading-relaxed text-slate-500 dark:border-slate-800/80 dark:bg-slate-950/40 dark:text-slate-400">
+              <div className="pefi-inset px-3 py-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
                 Set your Kite app Redirect URL to{' '}
                 <code className="rounded bg-slate-200/70 px-1 py-0.5 font-mono text-[10px] text-slate-800 dark:bg-slate-800 dark:text-slate-200">
                   {defaultRedirectUri}
@@ -907,11 +905,11 @@ export function BrokerAccountModal({
           </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-700/80">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="pefi-btn-secondary rounded-xl px-3.5 py-2 text-xs font-medium"
             >
               Cancel
             </button>

@@ -96,7 +96,7 @@ function HoldingMetaBadges({
           </span>
         );
       })}
-      <span className="text-slate-400 dark:text-slate-500">Qty {formatQuantity(holding)}</span>
+      <span className="text-slate-500 dark:text-slate-400">Qty {formatQuantity(holding)}</span>
     </div>
   );
 }
@@ -144,8 +144,8 @@ export function HoldingsResponsiveList({
     <>
       {/* Mobile Card List (< md): no horizontal scrolling, full-width wrapping names */}
       <div className="md:hidden">
-        <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/80">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+        <div className="flex items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-4 py-2.5 dark:border-slate-700/80 dark:bg-slate-800/55">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
             Sort
           </span>
           <div className="flex flex-wrap items-center justify-end gap-1.5">
@@ -161,7 +161,7 @@ export function HoldingsResponsiveList({
                   className={[
                     'inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors',
                     active
-                      ? 'bg-white text-slate-900 ring-1 ring-slate-200 shadow-xs dark:bg-slate-800 dark:text-white dark:ring-slate-700 dark:shadow-none'
+                      ? 'pefi-segment-active'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200',
                   ].join(' ')}
                 >
@@ -179,11 +179,14 @@ export function HoldingsResponsiveList({
               {emptyMessage}
             </div>
           ) : (
-            <ul className="divide-y divide-slate-200/80 dark:divide-slate-800/60">
+            <ul className="divide-y divide-slate-200 dark:divide-slate-700/80">
               {sortedHoldings.map((item) => {
                 const isGain = item.returns >= 0;
                 return (
-                  <li key={item.id} className="px-4 py-3.5">
+                  <li
+                    key={item.id}
+                    className="px-4 py-3.5 even:bg-slate-50/60 dark:even:bg-slate-800/20"
+                  >
                     <div className="min-w-0">
                       <div className="line-clamp-2 text-sm font-medium leading-snug text-slate-900 dark:text-slate-100">
                         {item.name}
@@ -196,9 +199,9 @@ export function HoldingsResponsiveList({
                       />
                     </div>
 
-                    <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-50/80 px-2.5 py-2 dark:bg-slate-950/40">
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <div className="mt-3 grid grid-cols-3 divide-x divide-slate-200/90 rounded-xl border border-slate-200/90 bg-slate-50/90 py-2 dark:divide-slate-700/70 dark:border-slate-700/75 dark:bg-slate-950/65">
+                      <div className="min-w-0 px-2.5">
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                           Invested
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] text-slate-700 min-[390px]:text-xs dark:text-slate-200">
@@ -206,8 +209,8 @@ export function HoldingsResponsiveList({
                         </div>
                       </div>
 
-                      <div className="min-w-0">
-                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <div className="min-w-0 px-2.5">
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                           Current
                         </div>
                         <div className="mt-0.5 font-mono text-[11px] font-medium text-slate-900 min-[390px]:text-xs dark:text-white">
@@ -215,8 +218,8 @@ export function HoldingsResponsiveList({
                         </div>
                       </div>
 
-                      <div className="min-w-0 text-right">
-                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      <div className="min-w-0 px-2.5 text-right">
+                        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                           Returns
                         </div>
                         <div
@@ -253,15 +256,15 @@ export function HoldingsResponsiveList({
       {/* Tablet / Desktop Table (>= md) */}
       <div className={`pefi-scroll hidden ${maxHeightClass} overflow-y-auto md:block`}>
         <table className="w-full border-collapse text-left text-sm">
-          <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50/95 text-xs uppercase tracking-wider text-slate-500 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 dark:text-slate-400">
+          <thead className="sticky top-0 z-10 border-b-2 border-slate-200 bg-slate-100/95 text-xs uppercase tracking-wider text-slate-600 backdrop-blur dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-300">
             <tr>
-              <th className="h-11 px-5 font-medium">{nameColumnLabel}</th>
+              <th className="h-11 px-5 font-semibold">{nameColumnLabel}</th>
               {SORT_COLUMNS.map(({ key, label }, index) => {
                 const isLast = index === SORT_COLUMNS.length - 1;
                 return (
                   <th
                     key={key}
-                    className={`h-11 ${isLast ? 'px-5' : 'px-4'} text-right font-medium`}
+                    className={`h-11 ${isLast ? 'px-5' : 'px-4'} text-right font-semibold`}
                   >
                     <button
                       type="button"
@@ -277,7 +280,7 @@ export function HoldingsResponsiveList({
               })}
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/60">
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
             {sortedHoldings.length === 0 ? (
               <tr>
                 <td
@@ -293,7 +296,7 @@ export function HoldingsResponsiveList({
                 return (
                   <tr
                     key={item.id}
-                    className="h-14 transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/35"
+                    className="h-14 transition-colors even:bg-slate-50/70 hover:bg-indigo-50/45 dark:even:bg-slate-800/25 dark:hover:bg-slate-800/60"
                   >
                     <td className="px-5 py-2.5">
                       <div className="min-w-0">

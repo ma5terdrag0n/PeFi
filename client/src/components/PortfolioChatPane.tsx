@@ -499,15 +499,15 @@ export function PortfolioChatPane({
       aria-label="Portfolio AI Agent"
       className={
         isExpanded
-          ? 'flex h-[75dvh] max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:h-[85dvh] lg:h-[90dvh] dark:border-slate-700 dark:bg-slate-900'
-          : 'flex h-[560px] flex-col rounded-2xl border border-slate-200 bg-white shadow-sm ring-1 ring-slate-900/[0.04] xl:h-full xl:min-h-0 dark:border-slate-700/80 dark:bg-slate-900/80 dark:shadow-none dark:ring-white/[0.04]'
+          ? 'flex h-[75dvh] max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-2xl ring-1 ring-slate-900/5 sm:h-[85dvh] lg:h-[90dvh] dark:border-slate-700 dark:bg-slate-900 dark:ring-white/10'
+          : 'pefi-card flex h-[560px] flex-col xl:h-full xl:min-h-0'
       }
       onClick={isExpanded ? (e) => e.stopPropagation() : undefined}
     >
       {/* Header */}
-      <div className="flex shrink-0 flex-col gap-2.5 border-b border-slate-200 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 dark:border-slate-800/80">
+      <div className="pefi-card-header flex shrink-0 flex-col gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
-          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
+          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-300 bg-white text-slate-800 shadow-2xs dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100">
             <Bot className="h-4 w-4" />
             {isReadyWithData && (
               <span
@@ -555,7 +555,7 @@ export function PortfolioChatPane({
               'inline-flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors disabled:opacity-50',
               historyOpen
                 ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
-                : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white',
+                : 'border-slate-300 bg-white text-slate-700 hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:text-white',
             ].join(' ')}
           >
             <History className="h-3.5 w-3.5" />
@@ -574,7 +574,7 @@ export function PortfolioChatPane({
               disabled={loading}
               title="Start a new chat (previous chat stays saved)"
               aria-label="Start a new chat"
-              className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:text-white"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -599,7 +599,7 @@ export function PortfolioChatPane({
               isExpanded ? 'px-2 py-1.5' : 'p-1.5',
               privacyMode
                 ? 'border-emerald-500/40 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-500/25'
-                : 'border-slate-200 bg-slate-50 text-slate-500 hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-white',
+                : 'border-slate-300 bg-white text-slate-600 hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white',
             ].join(' ')}
           >
             {privacyMode ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -610,7 +610,7 @@ export function PortfolioChatPane({
             to="/settings"
             title="Configure LLM token & model"
             aria-label="Configure LLM token and model"
-            className="rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-white"
+            className="rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
           >
             <Settings className="h-3.5 w-3.5" />
           </Link>
@@ -620,7 +620,7 @@ export function PortfolioChatPane({
             onClick={() => setExpanded(false)}
             title="Close AI Agent (Esc)"
             aria-label="Close AI Agent"
-            className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-white"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -690,8 +690,8 @@ export function PortfolioChatPane({
                         className={[
                           'group flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors',
                           isActive
-                            ? 'border-slate-900 bg-slate-100/80 dark:border-slate-500 dark:bg-slate-800/80'
-                            : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700',
+                            ? 'border-slate-900 bg-slate-100 dark:border-slate-500 dark:bg-slate-800'
+                            : 'border-slate-300/85 bg-white hover:border-slate-400 dark:border-slate-700/80 dark:bg-slate-950/60 dark:hover:border-slate-600',
                         ].join(' ')}
                       >
                         <button
@@ -745,7 +745,7 @@ export function PortfolioChatPane({
           ) : messages.length === 0 ? (
             <div className="space-y-4">
               {/* Psychological Value Proposition & Mental Model Framing */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/60">
+              <div className="pefi-inset p-4">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <Sparkles className="h-3 w-3" />
                   <span>Interactive Portfolio Analyst</span>
@@ -769,7 +769,7 @@ export function PortfolioChatPane({
                   ].map((capability) => (
                       <span
                         key={capability}
-                        className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+                        className="rounded-md border border-slate-300/80 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
                       >
                         {capability}
                       </span>
@@ -800,7 +800,7 @@ export function PortfolioChatPane({
                       type="button"
                       disabled={!status?.configured || loading}
                       onClick={() => void sendMessage(item.prompt)}
-                      className="group flex w-full flex-col rounded-xl border border-slate-200 bg-white p-3 text-left transition-all hover:border-slate-400 hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-600 dark:hover:bg-slate-900"
+                      className="group flex w-full flex-col rounded-xl border border-slate-300/85 bg-white p-3 text-left shadow-2xs transition-all hover:border-slate-400 hover:bg-slate-50/60 hover:shadow-xs disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700/80 dark:bg-slate-950/65 dark:hover:border-slate-500 dark:hover:bg-slate-800/75"
                     >
                       <div className="flex w-full items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -830,8 +830,8 @@ export function PortfolioChatPane({
                     'min-w-0 rounded-xl px-3.5 py-2.5 leading-relaxed',
                     isExpanded ? 'text-[13px]' : 'text-xs',
                     msg.role === 'user'
-                      ? 'ml-8 whitespace-pre-wrap border border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
-                      : 'mr-2 border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200',
+                      ? 'ml-8 whitespace-pre-wrap border border-slate-300 bg-slate-100 text-slate-900 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100'
+                      : 'mr-2 border border-slate-300/85 bg-slate-50 text-slate-800 dark:border-slate-700/80 dark:bg-slate-950/75 dark:text-slate-200',
                   ].join(' ')}
                 >
                   <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider opacity-60">
@@ -869,7 +869,7 @@ export function PortfolioChatPane({
           e.preventDefault();
           void sendMessage(input);
         }}
-        className="shrink-0 border-t border-slate-200 bg-slate-50/50 p-3 dark:border-slate-800/80 dark:bg-slate-950/30"
+        className="shrink-0 border-t border-slate-200 bg-slate-50/90 p-3 dark:border-slate-700/80 dark:bg-slate-800/45"
       >
         <div className={isExpanded ? 'mx-auto w-full max-w-3xl space-y-2' : 'space-y-2'}>
           {!historyOpen && messages.length > 0 && !loading && status?.configured && (
@@ -879,7 +879,7 @@ export function PortfolioChatPane({
                   key={followUp.label}
                   type="button"
                   onClick={() => void sendMessage(followUp.prompt)}
-                  className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:text-white"
+                  className="rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-400 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-500 dark:hover:text-white"
                 >
                   {followUp.label}
                 </button>
@@ -900,7 +900,7 @@ export function PortfolioChatPane({
                   : 'Ask a question about your holdings, returns, risk...'
               }
               className={[
-                'flex-1 resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-slate-900 placeholder-slate-400 focus:border-slate-400 focus:outline-none dark:border-slate-800 dark:bg-slate-950/90 dark:text-slate-100 dark:placeholder-slate-500 dark:focus:border-slate-600',
+                'pefi-input flex-1 resize-none px-3 py-2',
                 isExpanded ? 'text-[13px]' : 'text-xs',
               ].join(' ')}
             />
@@ -916,7 +916,7 @@ export function PortfolioChatPane({
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 dark:text-slate-400">
               <span>Model</span>
               <select
                 value={activeModel}
@@ -924,7 +924,7 @@ export function PortfolioChatPane({
                 disabled={loading}
                 aria-label="Select Gemini model"
                 title="Switch Gemini model"
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 focus:border-slate-400 focus:outline-none disabled:opacity-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-700 dark:focus:border-slate-600"
+                className="pefi-input rounded-lg px-2 py-1 font-mono text-[11px] font-medium disabled:opacity-50"
               >
                 {modelOptions.map((modelId) => (
                   <option key={modelId} value={modelId}>

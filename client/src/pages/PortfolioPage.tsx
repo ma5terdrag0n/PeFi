@@ -14,8 +14,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
-import { ForeignHoldingsSection } from '../components/ForeignHoldingsSection';
-import { HoldingsTable } from '../components/HoldingsTable';
+import { HoldingsTabbedSection } from '../components/HoldingsTabbedSection';
 import { PortfolioCharts } from '../components/PortfolioCharts';
 import { PortfolioChatPane, type QueuedChatPrompt } from '../components/PortfolioChatPane';
 import type {
@@ -34,6 +33,7 @@ import {
   formatTimestamp,
   MASKED_AMOUNT,
 } from '../utils/format';
+import { summarizeHoldings } from '../utils/holdings';
 import {
   loadCachedSelectedTags,
   resolveSelectedTags,
@@ -101,21 +101,6 @@ function filterHoldingsByTagSet(
   return holdings;
 }
 
-function summarizeHoldings(holdings: AggregatedHolding[]): PortfolioSummary {
-  const totalInvested = holdings.reduce((sum, h) => sum + h.invested, 0);
-  const totalValue = holdings.reduce((sum, h) => sum + h.current, 0);
-  const totalReturns = totalValue - totalInvested;
-  const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
-
-  return {
-    totalValue,
-    totalInvested,
-    totalReturns,
-    totalReturnsPct,
-    holdingsCount: holdings.length,
-  };
-}
-
 function convertHoldingsToInr(
   foreignHoldings: AggregatedHolding[],
   usdToInr: number
@@ -144,7 +129,9 @@ function aggregateFilteredView(
   selectedTags: string[]
 ): {
   holdings: AggregatedHolding[];
+  indianSummary: PortfolioSummary;
   foreignHoldings: AggregatedHolding[];
+  foreignHoldingsInInr: AggregatedHolding[];
   foreignSummary: PortfolioSummary;
   chartHoldings: AggregatedHolding[];
   summary: PortfolioSummary;
@@ -160,7 +147,9 @@ function aggregateFilteredView(
   if (!snapshot || selectedTags.length === 0) {
     return {
       holdings: [],
+      indianSummary: emptySummary,
       foreignHoldings: [],
+      foreignHoldingsInInr: [],
       foreignSummary: emptySummary,
       chartHoldings: [],
       summary: emptySummary,
@@ -185,7 +174,9 @@ function aggregateFilteredView(
 
   return {
     holdings,
+    indianSummary: domesticSummary,
     foreignHoldings,
+    foreignHoldingsInInr: foreignInInr,
     foreignSummary,
     chartHoldings,
     summary: {
@@ -306,7 +297,9 @@ export function PortfolioPage({
 
   const {
     holdings: filteredHoldings,
+    indianSummary: filteredIndianSummary,
     foreignHoldings: filteredForeignHoldings,
+    foreignHoldingsInInr: filteredForeignHoldingsInInr,
     foreignSummary: filteredForeignSummary,
     chartHoldings,
     summary: filteredSummary,
@@ -324,12 +317,12 @@ export function PortfolioPage({
 
   return (
     <div className="flex min-h-full flex-col gap-5 p-4 pb-20 sm:p-6 sm:pb-20 md:pb-6">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-slate-300/80 pb-4 dark:border-slate-800">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
             Portfolio
           </h1>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
             {isConnected ? (
               <>
                 <span>Connected accounts:</span>
@@ -384,7 +377,7 @@ export function PortfolioPage({
               aria-label={hideAmounts ? 'Show amounts and returns' : 'Hide amounts and returns'}
               aria-pressed={hideAmounts}
               title={hideAmounts ? 'Show amounts and returns' : 'Hide amounts and returns'}
-              className="inline-flex items-center justify-center rounded-xl border border-slate-200 bg-white p-2 text-slate-700 shadow-xs transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:shadow-none dark:hover:border-slate-600 dark:hover:bg-slate-800"
+              className="pefi-btn-secondary inline-flex items-center justify-center rounded-xl p-2"
             >
               {hideAmounts ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
@@ -393,7 +386,7 @@ export function PortfolioPage({
               type="button"
               onClick={() => void handleSync()}
               disabled={syncing}
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-xs transition-colors hover:border-slate-300 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:shadow-none dark:hover:border-slate-600 dark:hover:bg-slate-800"
+              className="pefi-btn-secondary inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-medium disabled:opacity-50"
             >
               <RefreshCw className={['h-3.5 w-3.5', syncing ? 'animate-spin' : ''].join(' ')} />
               <span>{syncing ? 'Syncing...' : 'Refresh Holdings'}</span>
@@ -447,11 +440,11 @@ export function PortfolioPage({
 
       <div className="flex flex-col gap-5">
           {loading ? (
-            <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500 shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:text-slate-400 dark:shadow-none">
+            <div className="pefi-card flex h-64 items-center justify-center text-sm text-slate-600 dark:text-slate-400">
               Loading portfolio...
             </div>
           ) : !isConnected ? (
-            <div className="flex flex-col items-start justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 shadow-xs dark:border-slate-700 dark:bg-slate-900/50 dark:shadow-none">
+            <div className="flex flex-col items-start justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:shadow-none">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/15 text-emerald-600 ring-1 ring-emerald-500/30 dark:text-emerald-400">
                 <Link2 className="h-6 w-6" />
               </div>
@@ -478,7 +471,7 @@ export function PortfolioPage({
                   type="button"
                   onClick={() => void handleEnableDemo()}
                   disabled={enablingDemo}
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
+                  className="pefi-btn-secondary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium disabled:opacity-50"
                 >
                   <Sparkles className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
                   <span>{enablingDemo ? 'Loading Demo...' : 'Load Demo Portfolio'}</span>
@@ -491,10 +484,10 @@ export function PortfolioPage({
               {availableTags.length > 0 && (
                 <section
                   aria-label="Account tag filter"
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
+                  className="pefi-card flex flex-wrap items-center justify-between gap-3 px-4 py-3"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
                       <Tag className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
                       <span>Filter by Tags:</span>
                     </span>
@@ -506,7 +499,7 @@ export function PortfolioPage({
                         'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition-colors',
                         allTagsSelected
                           ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
-                          : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:bg-slate-800',
+                          : 'border border-slate-300 bg-slate-50 text-slate-700 hover:border-slate-400 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800',
                       ].join(' ')}
                     >
                       <span>{allTagsSelected ? 'All Selected' : 'Select All'}</span>
@@ -537,7 +530,7 @@ export function PortfolioPage({
                             'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors',
                             active
                               ? 'bg-indigo-600 text-white shadow-xs dark:bg-indigo-500 dark:text-white'
-                              : 'border border-slate-200 bg-slate-50 text-slate-600 hover:border-slate-300 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800',
+                              : 'border border-slate-300 bg-slate-50 text-slate-700 hover:border-slate-400 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950/75 dark:text-slate-300 dark:hover:border-slate-600 dark:hover:bg-slate-800',
                           ].join(' ')}
                         >
                           {active && <Check className="h-3 w-3" />}
@@ -571,7 +564,7 @@ export function PortfolioPage({
                     })}
                   </div>
 
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
                     {selectedTags.length} of {availableTags.length} tag
                     {availableTags.length === 1 ? '' : 's'} active
                   </span>
@@ -581,17 +574,17 @@ export function PortfolioPage({
               {/* Single Row: Total Portfolio Value, Invested, Returns + AI Insight Bridge */}
               <section
                 aria-label="Portfolio summary"
-                className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
+                className="pefi-card overflow-hidden"
               >
-                <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0 dark:divide-slate-800/80">
+                <div className="grid grid-cols-1 divide-y divide-slate-200 md:grid-cols-3 md:divide-x md:divide-y-0 dark:divide-slate-700/80">
                   <div className="p-5">
-                    <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       Total Portfolio Value
                     </div>
                     <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white">
                       {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalValue)}
                     </div>
-                    <div className="mt-1 text-xs text-slate-500">
+                    <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                       Across {filteredSummary.holdingsCount} holdings
                       {filteredForeignHoldings.length > 0
                         ? ` (incl. ${filteredForeignHoldings.length} foreign)`
@@ -600,13 +593,13 @@ export function PortfolioPage({
                   </div>
 
                   <div className="p-5">
-                    <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       Total Invested
                     </div>
                     <div className="mt-2 font-mono text-2xl font-semibold text-slate-800 dark:text-slate-100">
                       {hideAmounts ? MASKED_AMOUNT : formatINR(filteredSummary.totalInvested)}
                     </div>
-                    <div className="mt-1 text-xs text-slate-500">
+                    <div className="mt-1 text-xs text-slate-600 dark:text-slate-400">
                       {filteredForeignHoldings.length > 0 && snapshot?.fxRate?.usdToInr
                         ? `INR total @ ₹${snapshot.fxRate.usdToInr.toFixed(2)}/USD`
                         : 'Cost basis for selected tags'}
@@ -614,7 +607,7 @@ export function PortfolioPage({
                   </div>
 
                   <div className="p-5">
-                    <div className="text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <div className="text-xs font-medium uppercase tracking-wider text-slate-600 dark:text-slate-400">
                       Total Returns
                     </div>
                     {(() => {
@@ -654,13 +647,13 @@ export function PortfolioPage({
                 </div>
 
                 {topInsight && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/70 px-5 py-2.5 text-xs dark:border-slate-800/80 dark:bg-slate-950/40">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-slate-50/90 px-5 py-2.5 text-xs dark:border-slate-700/80 dark:bg-slate-800/45">
                     <div className="flex min-w-0 items-center gap-2 text-slate-600 dark:text-slate-300">
-                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
+                      <Sparkles className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
                       <span className="font-medium text-slate-800 dark:text-slate-100">
                         {topInsight.title}
                       </span>
-                      <span className="hidden text-slate-500 sm:inline dark:text-slate-400">
+                      <span className="hidden text-slate-600 sm:inline dark:text-slate-400">
                         — {topInsight.subtitle}
                       </span>
                     </div>
@@ -685,31 +678,31 @@ export function PortfolioPage({
               {/* Distribution & Growth Charts */}
               <PortfolioCharts
                 holdings={chartHoldings}
+                indianHoldings={filteredHoldings}
+                foreignHoldingsInInr={filteredForeignHoldingsInInr}
+                foreignHoldingsCount={filteredForeignHoldings.length}
+                fxRate={snapshot?.fxRate}
                 availableTags={availableTags}
                 selectedTags={selectedTags}
                 hideAmounts={hideAmounts}
               />
 
-              {/* Scrollable Domestic Holdings Table (10 visible rows, scroll for more, sortable) */}
-              <HoldingsTable
-                holdings={filteredHoldings}
+              {/* Tabbed Holdings Table: Indian | Foreign */}
+              <HoldingsTabbedSection
+                indianHoldings={filteredHoldings}
+                indianSummary={filteredIndianSummary}
+                foreignHoldings={filteredForeignHoldings}
+                foreignSummary={filteredForeignSummary}
+                showForeignTab={Boolean(
+                  (snapshot?.foreignHoldings?.length ?? 0) > 0 ||
+                    snapshot?.connectedBrokers.some(
+                      (b) => b === 'indmoney' || b === 'upstox'
+                    )
+                )}
+                fxRate={snapshot?.fxRate}
                 brokerStatuses={snapshot?.brokerStatuses}
                 hideAmounts={hideAmounts}
               />
-
-              {/* Foreign Investments (Aggregate + INR/USD Toggle + Table) */}
-              {((snapshot?.foreignHoldings?.length ?? 0) > 0 ||
-                snapshot?.connectedBrokers.some(
-                  (b) => b === 'indmoney' || b === 'upstox'
-                )) && (
-                <ForeignHoldingsSection
-                  holdings={filteredForeignHoldings}
-                  summary={filteredForeignSummary}
-                  fxRate={snapshot?.fxRate}
-                  brokerStatuses={snapshot?.brokerStatuses}
-                  hideAmounts={hideAmounts}
-                />
-              )}
             </>
           )}
       </div>

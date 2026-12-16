@@ -10,14 +10,13 @@ import type {
 import {
   formatForeignQuantity,
   formatINR,
-  formatPct,
   formatSignedINR,
   formatSignedUSD,
   formatTimestamp,
   formatUSD,
-  MASKED_AMOUNT,
 } from '../utils/format';
 import { HoldingsResponsiveList } from './HoldingsResponsiveList';
+import { HoldingsSummaryBar } from './HoldingsSummaryBar';
 
 const FOREIGN_CURRENCY_STORAGE_KEY = 'pefi-foreign-currency';
 
@@ -37,6 +36,7 @@ interface ForeignHoldingsSectionProps {
   fxRate?: FxRateInfo;
   brokerStatuses?: BrokerSyncStatus[];
   hideAmounts?: boolean;
+  embedded?: boolean;
 }
 
 export function ForeignHoldingsSection({
@@ -45,6 +45,7 @@ export function ForeignHoldingsSection({
   fxRate,
   brokerStatuses = [],
   hideAmounts = false,
+  embedded = false,
 }: ForeignHoldingsSectionProps) {
   const [currency, setCurrency] = useState<HoldingCurrency>(getInitialForeignCurrency);
   const [query, setQuery] = useState('');
@@ -86,24 +87,30 @@ export function ForeignHoldingsSection({
     });
   }, [holdings, query]);
 
-  const isSummaryGain = summary.totalReturns >= 0;
-
-  return (
-    <section
-      aria-label="Foreign investments"
-      className="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
-    >
+  const content = (
+    <>
       {/* Header + Currency Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5 dark:border-slate-800/80">
+      <div
+        className={[
+          'flex flex-wrap items-center justify-between gap-3 px-4 sm:px-5',
+          embedded
+            ? 'border-b border-slate-200 bg-white py-3.5 dark:border-slate-700/80 dark:bg-slate-900'
+            : 'pefi-card-header py-4',
+        ].join(' ')}
+      >
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 ring-1 ring-sky-500/20 dark:bg-sky-500/15 dark:text-sky-400">
-            <Globe className="h-4 w-4" />
-          </div>
+          {!embedded && (
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/10 text-sky-600 ring-1 ring-sky-500/25 dark:bg-sky-500/15 dark:text-sky-400">
+              <Globe className="h-4 w-4" />
+            </div>
+          )}
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                Foreign Investments
-              </h2>
+              {!embedded && (
+                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
+                  Foreign Investments
+                </h2>
+              )}
               {hasFxRate && fxRate && (
                 <span
                   title={`Source: ${fxRate.source} • Cached ${formatTimestamp(fxRate.fetchedAt)}${
@@ -112,15 +119,15 @@ export function ForeignHoldingsSection({
                   className={[
                     'rounded-full px-2 py-0.5 font-mono text-[11px] font-medium ring-1',
                     fxRate.isStale
-                      ? 'bg-amber-500/10 text-amber-700 ring-amber-500/25 dark:text-amber-300'
-                      : 'bg-slate-100 text-slate-600 ring-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700',
+                      ? 'bg-amber-500/10 text-amber-700 ring-amber-500/30 dark:text-amber-300'
+                      : 'bg-slate-50 text-slate-700 ring-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-600',
                   ].join(' ')}
                 >
                   1 USD = ₹{fxRate.usdToInr.toFixed(2)}
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
+            <p className="text-xs text-slate-600 dark:text-slate-400">
               US &amp; Global stocks from INDmoney and Upstox ({filteredHoldings.length} of{' '}
               {holdings.length})
             </p>
@@ -132,7 +139,7 @@ export function ForeignHoldingsSection({
           <div
             role="group"
             aria-label="Foreign investments display currency"
-            className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-800 dark:bg-slate-950/70"
+            className="pefi-segment-track text-xs"
           >
             {(['USD', 'INR'] as const).map((unit) => {
               const disabled = unit === 'INR' && !hasFxRate;
@@ -151,7 +158,7 @@ export function ForeignHoldingsSection({
                   className={[
                     'rounded-md px-2.5 py-1 font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45',
                     active
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white dark:shadow-none'
+                      ? 'pefi-segment-active'
                       : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200',
                   ].join(' ')}
                 >
@@ -162,68 +169,35 @@ export function ForeignHoldingsSection({
           </div>
 
           <div className="relative w-full sm:w-48">
-            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Filter foreign ticker, tag..."
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder-slate-400 focus:border-emerald-500/50 focus:outline-none dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-200 dark:placeholder-slate-500"
+              className="pefi-input w-full rounded-lg py-1.5 pl-8 pr-3 text-xs"
             />
           </div>
         </div>
       </div>
 
       {/* Foreign Aggregate Summary Bar before the table */}
-      <div className="grid grid-cols-1 divide-y divide-slate-200 border-b border-slate-200 bg-slate-50/60 md:grid-cols-3 md:divide-x md:divide-y-0 dark:divide-slate-800/80 dark:border-slate-800/80 dark:bg-slate-950/35">
-        <div className="px-4 py-3.5 sm:px-5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Foreign Value ({effectiveCurrency})
-          </div>
-          <div className="mt-1 font-mono text-lg font-semibold text-slate-900 dark:text-white">
-            {hideAmounts ? MASKED_AMOUNT : formatMoney(summary.totalValue)}
-          </div>
-          <div className="text-[11px] text-slate-500">
-            Across {summary.holdingsCount} foreign{' '}
-            {summary.holdingsCount === 1 ? 'holding' : 'holdings'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3.5 sm:px-5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Foreign Invested ({effectiveCurrency})
-          </div>
-          <div className="mt-1 font-mono text-lg font-semibold text-slate-800 dark:text-slate-100">
-            {hideAmounts ? MASKED_AMOUNT : formatMoney(summary.totalInvested)}
-          </div>
-          <div className="text-[11px] text-slate-500">
-            {effectiveCurrency === 'INR' && fxRate
-              ? `Converted @ ₹${fxRate.usdToInr.toFixed(2)}/USD`
-              : 'USD cost basis'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3.5 sm:px-5">
-          <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-            Foreign Returns ({effectiveCurrency})
-          </div>
-          <div
-            className={[
-              'mt-1 font-mono text-lg font-semibold',
-              isSummaryGain
-                ? 'text-emerald-600 dark:text-emerald-400'
-                : 'text-rose-600 dark:text-rose-400',
-            ].join(' ')}
-          >
-            {hideAmounts ? formatPct(summary.totalReturnsPct) : formatSignedMoney(summary.totalReturns)}
-          </div>
-          {!hideAmounts && (
-            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              {formatPct(summary.totalReturnsPct)} return
-            </div>
-          )}
-        </div>
-      </div>
+      <HoldingsSummaryBar
+        regionLabel="Foreign"
+        currencyLabel={effectiveCurrency}
+        summary={summary}
+        hideAmounts={hideAmounts}
+        formatAmount={formatMoney}
+        formatSignedAmount={formatSignedMoney}
+        holdingsSubtext={`Across ${summary.holdingsCount} foreign ${
+          summary.holdingsCount === 1 ? 'holding' : 'holdings'
+        }`}
+        investedSubtext={
+          effectiveCurrency === 'INR' && fxRate
+            ? `Converted @ ₹${fxRate.usdToInr.toFixed(2)}/USD`
+            : 'USD cost basis'
+        }
+      />
 
       {/* Foreign Holdings Responsive List / Table */}
       <HoldingsResponsiveList
@@ -246,6 +220,16 @@ export function ForeignHoldingsSection({
           className: 'bg-indigo-500/10 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300',
         })}
       />
+    </>
+  );
+
+  if (embedded) {
+    return <div className="flex flex-col">{content}</div>;
+  }
+
+  return (
+    <section aria-label="Foreign investments" className="pefi-card flex flex-col overflow-hidden">
+      {content}
     </section>
   );
 }

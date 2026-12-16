@@ -49,16 +49,16 @@ export function App() {
   }
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900 transition-colors md:flex-row dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900 transition-colors md:flex-row dark:bg-slate-950 dark:text-slate-100">
       {/* Mobile Top Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 md:hidden dark:border-slate-800/80 dark:bg-slate-900/90">
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-300/90 bg-white px-4 shadow-2xs md:hidden dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={() => setMobileNavOpen(true)}
             aria-label="Open navigation menu"
             aria-expanded={mobileNavOpen}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-slate-300 bg-slate-50 text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-700"
           >
             <Menu className="h-4 w-4" />
           </button>

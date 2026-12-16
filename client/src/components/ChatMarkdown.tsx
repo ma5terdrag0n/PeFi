@@ -157,11 +157,11 @@ export function ChatMarkdown({ content }: ChatMarkdownProps) {
             return (
               <div
                 key={idx}
-                className="pefi-scroll overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/80"
+                className="pefi-scroll overflow-x-auto rounded-lg border border-slate-300/90 bg-white dark:border-slate-700 dark:bg-slate-900"
               >
                 <table className="w-full border-collapse text-[11px]">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-100/80 dark:border-slate-800 dark:bg-slate-900">
+                    <tr className="border-b-2 border-slate-200 bg-slate-100 dark:border-slate-700 dark:bg-slate-800/80">
                       {block.headers.map((header, hIdx) => (
                         <th
                           key={hIdx}
@@ -175,11 +175,11 @@ export function ChatMarkdown({ content }: ChatMarkdownProps) {
                       ))}
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                     {block.rows.map((row, rIdx) => (
                       <tr
                         key={rIdx}
-                        className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40"
+                        className="even:bg-slate-50/70 hover:bg-indigo-50/40 dark:even:bg-slate-800/25 dark:hover:bg-slate-800/50"
                       >
                         {row.map((cell, cIdx) => (
                           <td
@@ -203,10 +203,10 @@ export function ChatMarkdown({ content }: ChatMarkdownProps) {
             return (
               <div
                 key={idx}
-                className="overflow-hidden rounded-lg border border-slate-200 bg-slate-900 text-slate-100 dark:border-slate-800"
+                className="overflow-hidden rounded-lg border border-slate-300 bg-slate-900 text-slate-100 dark:border-slate-700"
               >
                 {block.lang && block.lang !== 'text' && (
-                  <div className="border-b border-slate-800 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-slate-400">
+                  <div className="border-b border-slate-700/80 px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-slate-400">
                     {block.lang}
                   </div>
                 )}
@@ -220,7 +220,7 @@ export function ChatMarkdown({ content }: ChatMarkdownProps) {
             return <ChatChartBlock key={idx} chart={block.chart} />;
 
           case 'hr':
-            return <hr key={idx} className="border-slate-200 dark:border-slate-800" />;
+            return <hr key={idx} className="border-slate-300 dark:border-slate-700" />;
         }
       })}
     </div>

@@ -10,6 +10,36 @@
   }
 }
 
+@layer components {
+  .pefi-card {
+    @apply rounded-2xl border border-slate-300/85 bg-white shadow-sm ring-1 ring-slate-900/[0.04] dark:border-slate-700/80 dark:bg-slate-900 dark:shadow-lg dark:shadow-black/20 dark:ring-white/[0.05];
+  }
+
+  .pefi-card-header {
+    @apply border-b border-slate-200 bg-slate-50/90 dark:border-slate-700/80 dark:bg-slate-800/45;
+  }
+
+  .pefi-inset {
+    @apply rounded-xl border border-slate-200/95 bg-slate-50 dark:border-slate-700/75 dark:bg-slate-950/65;
+  }
+
+  .pefi-input {
+    @apply rounded-xl border border-slate-300 bg-white text-slate-900 placeholder-slate-400 shadow-2xs transition-colors focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder-slate-500 dark:shadow-none dark:focus:border-emerald-400 dark:focus:ring-emerald-400/20;
+  }
+
+  .pefi-btn-secondary {
+    @apply border border-slate-300 bg-white text-slate-700 shadow-2xs transition-colors hover:border-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200 dark:shadow-none dark:hover:border-slate-600 dark:hover:bg-slate-800;
+  }
+
+  .pefi-segment-track {
+    @apply inline-flex rounded-lg border border-slate-300/85 bg-slate-100 p-0.5 dark:border-slate-700 dark:bg-slate-950;
+  }
+
+  .pefi-segment-active {
+    @apply bg-white text-slate-900 shadow-xs ring-1 ring-slate-900/5 dark:bg-slate-800 dark:text-white dark:shadow-none dark:ring-white/10;
+  }
+}
+
 /* Subtle custom scrollbar for the 10-row holdings table & chat pane */
 .pefi-scroll::-webkit-scrollbar {
   width: 8px;

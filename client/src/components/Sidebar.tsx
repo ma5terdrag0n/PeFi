@@ -34,8 +34,8 @@ export function Sidebar({
     [
       'flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors',
       isActive
-        ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400'
-        : 'border border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/70 dark:hover:text-white',
+        ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 shadow-2xs dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300'
+        : 'border border-transparent text-slate-700 hover:border-slate-200/80 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:border-slate-700/70 dark:hover:bg-slate-800/80 dark:hover:text-white',
     ].join(' ');
 
   return (
@@ -51,11 +51,11 @@ export function Sidebar({
       <aside
         aria-label="Sidebar navigation"
         className={[
-          'pefi-scroll fixed inset-y-0 left-0 z-50 flex h-full w-64 max-w-[85vw] shrink-0 flex-col overflow-y-auto border-r border-slate-200 bg-white px-4 py-5 shadow-xl transition-[transform,visibility] duration-200 ease-out md:static md:z-auto md:w-60 md:max-w-none md:translate-x-0 md:visible md:shadow-none dark:border-slate-800/80 dark:bg-slate-900 dark:md:bg-slate-900/70',
+          'pefi-scroll fixed inset-y-0 left-0 z-50 flex h-full w-64 max-w-[85vw] shrink-0 flex-col overflow-y-auto border-r border-slate-300/90 bg-white px-4 py-5 shadow-xl transition-[transform,visibility] duration-200 ease-out md:static md:z-auto md:w-60 md:max-w-none md:translate-x-0 md:visible md:shadow-none dark:border-slate-800 dark:bg-slate-900',
           mobileOpen ? 'translate-x-0 visible' : '-translate-x-full invisible',
         ].join(' ')}
       >
-        <div className="mb-8 flex items-center gap-3 px-2">
+        <div className="mb-5 flex items-center gap-3 border-b border-slate-200 px-2 pb-4 dark:border-slate-800">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 ring-1 ring-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-400">
             <TrendingUp className="h-5 w-5" />
           </div>
@@ -90,14 +90,14 @@ export function Sidebar({
           </NavLink>
         </nav>
 
-        <div className="mt-auto space-y-3 pt-4">
+        <div className="mt-auto space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
           <button
             type="button"
             role="switch"
             aria-checked={isDark}
             aria-label="Toggle color theme"
             onClick={toggleTheme}
-            className="flex w-full items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-200 dark:hover:bg-slate-800/70"
+            className="flex w-full items-center justify-between rounded-xl border border-slate-300/85 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 transition-colors hover:border-slate-400 hover:bg-slate-100 dark:border-slate-700/80 dark:bg-slate-950/75 dark:text-slate-200 dark:hover:border-slate-600 dark:hover:bg-slate-800"
           >
             <span className="flex items-center gap-2">
               {isDark ? (
@@ -122,11 +122,11 @@ export function Sidebar({
             </span>
           </button>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
-            <div className="font-medium text-slate-800 dark:text-slate-300">
+          <div className="pefi-inset p-3 text-xs text-slate-600 dark:text-slate-300">
+            <div className="font-medium text-slate-800 dark:text-slate-200">
               Local Encrypted Vault
             </div>
-            <p className="mt-1 leading-relaxed text-slate-500">
+            <p className="mt-1 leading-relaxed text-slate-500 dark:text-slate-400">
               Broker &amp; LLM tokens are encrypted on your Node backend and never sent to the
               browser.
             </p>

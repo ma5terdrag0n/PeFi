@@ -375,15 +375,15 @@ function VerticalBarChart({ chart }: { chart: NormalizedChatChart }) {
                   strokeDasharray={isZero ? undefined : '3 3'}
                   className={
                     isZero
-                      ? 'text-slate-300 dark:text-slate-700'
-                      : 'text-slate-200/80 dark:text-slate-800/80'
+                      ? 'text-slate-400 dark:text-slate-600'
+                      : 'text-slate-300/85 dark:text-slate-700/75'
                   }
                 />
                 <text
                   x={padLeft - 6}
                   y={y + 3}
                   textAnchor="end"
-                  className="fill-slate-400 font-mono text-[9px] dark:fill-slate-500"
+                  className="fill-slate-500 font-mono text-[9px] dark:fill-slate-400"
                 >
                   {formatChartValue(tick, chart.valueType, true)}
                 </text>
@@ -547,13 +547,13 @@ function LineChart({ chart }: { chart: NormalizedChatChart }) {
                   y2={y}
                   stroke="currentColor"
                   strokeDasharray="3 3"
-                  className="text-slate-200/80 dark:text-slate-800/80"
+                  className="text-slate-300/85 dark:text-slate-700/75"
                 />
                 <text
                   x={padLeft - 6}
                   y={y + 3}
                   textAnchor="end"
-                  className="fill-slate-400 font-mono text-[9px] dark:fill-slate-500"
+                  className="fill-slate-500 font-mono text-[9px] dark:fill-slate-400"
                 >
                   {formatChartValue(tick, chart.valueType, true)}
                 </text>
@@ -642,9 +642,9 @@ export function ChatChartBlock({ chart }: ChatChartBlockProps) {
         : BarChart3;
 
   return (
-    <div className="my-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs dark:border-slate-800 dark:bg-slate-900/90 dark:shadow-none">
+    <div className="my-2 rounded-xl border border-slate-300/90 bg-white p-3 shadow-xs dark:border-slate-700 dark:bg-slate-900 dark:shadow-none">
       {(chart.title || chart.subtitle) && (
-        <div className="mb-2 border-b border-slate-100 pb-2 dark:border-slate-800/80">
+        <div className="mb-2 border-b border-slate-200 pb-2 dark:border-slate-700/80">
           {chart.title && (
             <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-white">
               <Icon className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />

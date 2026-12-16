@@ -26,6 +26,29 @@ export interface TagGrowthItem {
   growthPct: number;
 }
 
+export type RegionKey = 'INDIAN' | 'FOREIGN';
+
+export interface RegionBreakdownItem {
+  region: RegionKey;
+  label: string;
+  count: number;
+  invested: number;
+  current: number;
+  returns: number;
+  returnsPct: number;
+  investedSharePct: number;
+  currentSharePct: number;
+  color: string;
+}
+
+export interface IndianVsForeignResult {
+  totalInvested: number;
+  totalCurrent: number;
+  totalReturns: number;
+  totalReturnsPct: number;
+  regions: RegionBreakdownItem[];
+}
+
 export function computeAssetDistribution(
   holdings: AggregatedHolding[]
 ): AssetDistributionResult {
@@ -111,6 +134,79 @@ export function computeTagGrowth(
       growthPct,
     };
   });
+}
+
+function summarizeRegionHoldings(holdings: AggregatedHolding[]): {
+  count: number;
+  invested: number;
+  current: number;
+} {
+  let invested = 0;
+  let current = 0;
+  for (const holding of holdings) {
+    invested += holding.invested;
+    current += holding.current;
+  }
+  return {
+    count: holdings.length,
+    invested,
+    current,
+  };
+}
+
+/**
+ * Computes invested amount distribution and returns for Indian (domestic) vs
+ * Foreign (INR-converted) holdings.
+ */
+export function computeIndianVsForeignBreakdown(
+  indianHoldings: AggregatedHolding[],
+  foreignHoldingsInInr: AggregatedHolding[]
+): IndianVsForeignResult {
+  const indian = summarizeRegionHoldings(indianHoldings);
+  const foreign = summarizeRegionHoldings(foreignHoldingsInInr);
+
+  const totalInvested = indian.invested + foreign.invested;
+  const totalCurrent = indian.current + foreign.current;
+  const totalReturns = totalCurrent - totalInvested;
+  const totalReturnsPct = totalInvested > 0 ? (totalReturns / totalInvested) * 100 : 0;
+
+  const specs: Array<{
+    region: RegionKey;
+    label: string;
+    color: string;
+    totals: { count: number; invested: number; current: number };
+  }> = [
+    { region: 'INDIAN', label: 'Indian', color: '#6366f1', totals: indian },
+    { region: 'FOREIGN', label: 'Foreign', color: '#0ea5e9', totals: foreign },
+  ];
+
+  const regions: RegionBreakdownItem[] = specs.map(({ region, label, color, totals }) => {
+    const returns = totals.current - totals.invested;
+    const returnsPct = totals.invested > 0 ? (returns / totals.invested) * 100 : 0;
+    const investedSharePct = totalInvested > 0 ? (totals.invested / totalInvested) * 100 : 0;
+    const currentSharePct = totalCurrent > 0 ? (totals.current / totalCurrent) * 100 : 0;
+
+    return {
+      region,
+      label,
+      count: totals.count,
+      invested: totals.invested,
+      current: totals.current,
+      returns,
+      returnsPct,
+      investedSharePct,
+      currentSharePct,
+      color,
+    };
+  });
+
+  return {
+    totalInvested,
+    totalCurrent,
+    totalReturns,
+    totalReturnsPct,
+    regions,
+  };
 }
 
 /** Builds an SVG pie-wedge path starting at 12 o'clock and sweeping clockwise. */

@@ -1,18 +1,31 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, PieChart } from 'lucide-react';
-import type { AggregatedHolding, AssetType } from '../types';
+import { BarChart3, Globe, PieChart } from 'lucide-react';
+import type { AggregatedHolding, AssetType, FxRateInfo } from '../types';
 import {
   computeAssetDistribution,
+  computeIndianVsForeignBreakdown,
   computeTagGrowth,
   describePieSlicePath,
   formatCompactINR,
   type AssetDistributionSlice,
+  type RegionBreakdownItem,
+  type RegionKey,
   type TagGrowthItem,
 } from '../utils/charts';
-import { formatINR, formatPct, formatSignedINR, MASKED_AMOUNT } from '../utils/format';
+import {
+  formatINR,
+  formatPct,
+  formatSignedINR,
+  formatTimestamp,
+  MASKED_AMOUNT,
+} from '../utils/format';
 
 interface PortfolioChartsProps {
   holdings: AggregatedHolding[];
+  indianHoldings?: AggregatedHolding[];
+  foreignHoldingsInInr?: AggregatedHolding[];
+  foreignHoldingsCount?: number;
+  fxRate?: FxRateInfo;
   availableTags: string[];
   selectedTags: string[];
   hideAmounts?: boolean;
@@ -62,28 +75,28 @@ function AssetDistributionCard({
   return (
     <section
       aria-label="Mutual funds vs stock distribution"
-      className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
+      className="pefi-card flex flex-col overflow-hidden"
     >
-      <div>
+      <div className="pefi-card-header px-5 py-4">
         <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
           <PieChart className="h-4 w-4 text-emerald-500 dark:text-emerald-400" />
           <span>Asset Distribution</span>
         </h2>
-        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
           Mutual funds vs stocks by current value
         </p>
       </div>
 
       {totalCurrent <= 0 ? (
-        <div className="flex flex-1 items-center justify-center py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex flex-1 items-center justify-center p-5 py-12 text-center text-xs text-slate-500 dark:text-slate-400">
           Select at least one tag with holdings to view distribution.
         </div>
       ) : (
-        <div className="mt-3 flex flex-1 flex-col">
+        <div className="flex flex-1 flex-col p-5">
           {/* Hover detail bar */}
           <div className="mb-2 flex min-h-6 flex-wrap items-center gap-2 text-[11px]">
             {activeSlice ? (
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg bg-slate-100 px-2.5 py-1 text-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 <span className="font-semibold">
                   {activeSlice.label}{' '}
                   <span className="font-normal text-slate-500 dark:text-slate-400">
@@ -108,7 +121,7 @@ function AssetDistributionCard({
                 </span>
               </div>
             ) : (
-              <span className="text-slate-400 dark:text-slate-500">
+              <span className="text-slate-500 dark:text-slate-400">
                 Hover a slice or legend item for value &amp; return details
               </span>
             )}
@@ -226,7 +239,7 @@ function TagGrowthChartCard({
     (item) => item.tag === hoveredTag
   );
 
-  const svgWidth = Math.max(400, tagItems.length * 88);
+  const svgWidth = Math.max(340, tagItems.length * 76);
   const svgHeight = 205;
   const padLeft = 56;
   const padRight = 18;
@@ -272,22 +285,22 @@ function TagGrowthChartCard({
   return (
     <section
       aria-label="Growth per tag chart"
-      className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:shadow-none"
+      className="pefi-card flex flex-1 flex-col overflow-hidden"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="pefi-card-header flex flex-wrap items-start justify-between gap-3 px-5 py-4">
         <div>
           <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
             <BarChart3 className="h-4 w-4 text-indigo-500 dark:text-indigo-400" />
             <span>Growth per Tag</span>
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
             {mode === 'growthPct'
               ? 'Net return percentage across selected tags'
               : 'Invested cost basis vs current value per tag'}
           </p>
         </div>
 
-        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs dark:border-slate-800 dark:bg-slate-950/70">
+        <div className="pefi-segment-track text-xs">
           {(
             [
               { id: 'growthPct', label: 'Growth %' },
@@ -301,7 +314,7 @@ function TagGrowthChartCard({
               className={[
                 'rounded-md px-2.5 py-1 font-medium transition-colors',
                 mode === tab.id
-                  ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white dark:shadow-none'
+                  ? 'pefi-segment-active'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200',
               ].join(' ')}
             >
@@ -312,15 +325,15 @@ function TagGrowthChartCard({
       </div>
 
       {tagItems.length === 0 ? (
-        <div className="flex flex-1 items-center justify-center py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+        <div className="flex flex-1 items-center justify-center p-5 py-12 text-center text-xs text-slate-500 dark:text-slate-400">
           Select at least one tag above to view growth per tag.
         </div>
       ) : (
-        <div className="mt-3 flex flex-1 flex-col">
+        <div className="flex flex-1 flex-col p-5">
           {/* Legend / Hover detail bar */}
           <div className="mb-2 flex min-h-6 flex-wrap items-center justify-between gap-2 text-[11px]">
             {hoveredItem ? (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-slate-100 px-2.5 py-1 text-slate-700 dark:bg-slate-800/80 dark:text-slate-200">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
                 <span className="font-semibold">{hoveredItem.tag}</span>
                 <span
                   className={[
@@ -345,7 +358,7 @@ function TagGrowthChartCard({
                 </span>
               </div>
             ) : mode === 'value' ? (
-              <div className="flex items-center gap-4 text-slate-500 dark:text-slate-400">
+              <div className="flex items-center gap-4 text-slate-600 dark:text-slate-400">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-xs bg-indigo-500" />
                   <span>Invested</span>
@@ -360,7 +373,7 @@ function TagGrowthChartCard({
                 </span>
               </div>
             ) : (
-              <span className="text-slate-400 dark:text-slate-500">
+              <span className="text-slate-500 dark:text-slate-400">
                 Hover a tag bar for invested &amp; return details
               </span>
             )}
@@ -369,7 +382,7 @@ function TagGrowthChartCard({
           <div className="pefi-scroll overflow-x-auto">
             <svg
               viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-              className="h-52 w-full min-w-[360px]"
+              className="h-52 w-full min-w-[300px]"
               role="img"
               aria-label="Bar chart showing portfolio growth per tag"
             >
@@ -395,15 +408,15 @@ function TagGrowthChartCard({
                       strokeDasharray={isZero ? undefined : '3 3'}
                       className={
                         isZero
-                          ? 'text-slate-300 dark:text-slate-700'
-                          : 'text-slate-200/80 dark:text-slate-800/80'
+                          ? 'text-slate-400 dark:text-slate-600'
+                          : 'text-slate-300/85 dark:text-slate-700/75'
                       }
                     />
                     <text
                       x={padLeft - 8}
                       y={y + 3.5}
                       textAnchor="end"
-                      className="fill-slate-400 font-mono text-[10px] dark:fill-slate-500"
+                      className="fill-slate-500 font-mono text-[10px] dark:fill-slate-400"
                     >
                       {label}
                     </text>
@@ -549,21 +562,385 @@ function TagGrowthChartCard({
   );
 }
 
+function IndianVsForeignCard({
+  indianHoldings,
+  foreignHoldingsInInr,
+  foreignHoldingsCount,
+  fxRate,
+  hideAmounts,
+}: {
+  indianHoldings: AggregatedHolding[];
+  foreignHoldingsInInr: AggregatedHolding[];
+  foreignHoldingsCount: number;
+  fxRate?: FxRateInfo;
+  hideAmounts: boolean;
+}) {
+  const [hoveredRegion, setHoveredRegion] = useState<RegionKey | null>(null);
+
+  const breakdown = useMemo(
+    () => computeIndianVsForeignBreakdown(indianHoldings, foreignHoldingsInInr),
+    [indianHoldings, foreignHoldingsInInr]
+  );
+
+  const hasData = breakdown.totalInvested > 0 || breakdown.totalCurrent > 0;
+  const hasUnconvertedForeign = foreignHoldingsCount > 0 && foreignHoldingsInInr.length === 0;
+  const hasFxRate = Boolean(fxRate && Number.isFinite(fxRate.usdToInr) && fxRate.usdToInr > 0);
+  const hoveredItem: RegionBreakdownItem | undefined = breakdown.regions.find(
+    (r) => r.region === hoveredRegion
+  );
+
+  const scale = useMemo(() => {
+    const rawMax = Math.max(
+      1,
+      ...breakdown.regions.map((r) => Math.max(r.invested, r.current))
+    );
+    const rawMin = Math.min(0, ...breakdown.regions.map((r) => r.returns));
+    const span = Math.max(1, rawMax - rawMin);
+    return {
+      yMax: rawMax + span * 0.18,
+      yMin: rawMin < 0 ? rawMin - span * 0.22 : 0,
+    };
+  }, [breakdown.regions]);
+
+  const ticks = useMemo(
+    () => buildNiceTicks(scale.yMin, scale.yMax, 4),
+    [scale.yMin, scale.yMax]
+  );
+
+  const svgWidth = 340;
+  const svgHeight = 205;
+  const padLeft = 56;
+  const padRight = 18;
+  const padTop = 22;
+  const padBottom = 34;
+  const plotWidth = svgWidth - padLeft - padRight;
+  const plotHeight = svgHeight - padTop - padBottom;
+
+  const toY = (value: number) => {
+    const span = scale.yMax - scale.yMin || 1;
+    return padTop + ((scale.yMax - value) / span) * plotHeight;
+  };
+
+  const zeroY = toY(0);
+  const slotWidth = plotWidth / breakdown.regions.length;
+  const hasAnyLoss = breakdown.regions.some((r) => r.returns < 0);
+
+  return (
+    <section
+      aria-label="Indian vs foreign investments chart"
+      className="pefi-card flex flex-col overflow-hidden"
+    >
+      <div className="pefi-card-header px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-white">
+            <Globe className="h-4 w-4 text-sky-500 dark:text-sky-400" />
+            <span>Indian vs Foreign</span>
+          </h2>
+          {hasFxRate && fxRate && (
+            <span
+              title={`Source: ${fxRate.source} • Cached ${formatTimestamp(fxRate.fetchedAt)}${
+                fxRate.isStale ? ' (stale cache)' : ''
+              }`}
+              className={[
+                'rounded-full px-2 py-0.5 font-mono text-[10px] font-medium ring-1',
+                fxRate.isStale
+                  ? 'bg-amber-500/10 text-amber-700 ring-amber-500/30 dark:text-amber-300'
+                  : 'bg-white text-slate-700 ring-slate-300 dark:bg-slate-800 dark:text-slate-200 dark:ring-slate-600',
+              ].join(' ')}
+            >
+              1 USD = ₹{fxRate.usdToInr.toFixed(2)}
+            </span>
+          )}
+        </div>
+        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+          Invested split &amp; returns on invested capital
+        </p>
+      </div>
+
+      {hasUnconvertedForeign && (
+        <div className="border-b border-amber-500/30 bg-amber-50 px-4 py-2 text-[11px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+          FX rate unavailable — showing domestic holdings only.
+        </div>
+      )}
+
+      {!hasData ? (
+        <div className="flex flex-1 items-center justify-center p-5 py-12 text-center text-xs text-slate-500 dark:text-slate-400">
+          Select at least one tag with holdings to compare Indian vs foreign investments.
+        </div>
+      ) : (
+        <div className="flex flex-1 flex-col p-5">
+          {/* Hover detail / compact legend bar */}
+          <div className="mb-2 flex min-h-6 flex-wrap items-center gap-2 text-[11px]">
+            {hoveredItem ? (
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <span className="font-semibold">
+                  {hoveredItem.label} ({hoveredItem.investedSharePct.toFixed(1)}%)
+                </span>
+                <span className="font-mono text-slate-600 dark:text-slate-300">
+                  {hideAmounts ? MASKED_AMOUNT : formatINR(hoveredItem.invested)}
+                </span>
+                <span
+                  className={[
+                    'font-mono font-medium',
+                    hoveredItem.returns >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-rose-600 dark:text-rose-400',
+                  ].join(' ')}
+                >
+                  {hideAmounts
+                    ? formatPct(hoveredItem.returnsPct)
+                    : `${formatSignedINR(hoveredItem.returns)} (${formatPct(
+                        hoveredItem.returnsPct
+                      )})`}
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3.5 text-slate-600 dark:text-slate-400">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-indigo-500" />
+                  <span>Invested</span>
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-xs bg-emerald-500" />
+                  <span>Gain</span>
+                </span>
+                {hasAnyLoss && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-xs bg-rose-500" />
+                    <span>Loss</span>
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="pefi-scroll overflow-x-auto">
+            <svg
+              viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+              className="h-44 w-full min-w-[260px]"
+              role="img"
+              aria-label="Stacked bar chart of Indian vs foreign invested amounts and returns"
+            >
+              {ticks.map((tick, idx) => {
+                const y = toY(tick);
+                const isZero = Math.abs(tick) < 1e-6;
+                return (
+                  <g key={idx}>
+                    <line
+                      x1={padLeft}
+                      y1={y}
+                      x2={svgWidth - padRight}
+                      y2={y}
+                      stroke="currentColor"
+                      strokeDasharray={isZero ? undefined : '3 3'}
+                      className={
+                        isZero
+                          ? 'text-slate-400 dark:text-slate-600'
+                          : 'text-slate-300/85 dark:text-slate-700/75'
+                      }
+                    />
+                    <text
+                      x={padLeft - 8}
+                      y={y + 3.5}
+                      textAnchor="end"
+                      className="fill-slate-500 font-mono text-[10px] dark:fill-slate-400"
+                    >
+                      {hideAmounts ? '••••' : formatCompactINR(tick)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {breakdown.regions.map((item, idx) => {
+                const centerX = padLeft + slotWidth * (idx + 0.5);
+                const isHovered = hoveredRegion === item.region;
+                const isDimmed = hoveredRegion !== null && !isHovered;
+                const barWidth = 44;
+                const isGain = item.returns >= 0;
+
+                const investedY = toY(item.invested);
+                const investedH = item.invested > 0 ? Math.max(2, zeroY - investedY) : 0;
+
+                let retBarY = zeroY;
+                let retBarH = 0;
+                if (item.returns > 0) {
+                  const currentY = toY(item.current);
+                  retBarY = currentY;
+                  retBarH = Math.max(2, investedY - currentY);
+                } else if (item.returns < 0) {
+                  const lossY = toY(item.returns);
+                  retBarY = zeroY;
+                  retBarH = Math.max(2, lossY - zeroY);
+                }
+
+                const labelY =
+                  item.returns >= 0
+                    ? Math.max(12, (item.returns > 0 ? retBarY : investedY) - 6)
+                    : Math.min(svgHeight - 24, retBarY + retBarH + 12);
+
+                return (
+                  <g
+                    key={item.region}
+                    className="cursor-pointer transition-opacity duration-150"
+                    opacity={isDimmed ? 0.5 : 1}
+                    onMouseEnter={() => setHoveredRegion(item.region)}
+                    onMouseLeave={() => setHoveredRegion(null)}
+                  >
+                    <rect
+                      x={padLeft + slotWidth * idx}
+                      y={padTop}
+                      width={slotWidth}
+                      height={plotHeight}
+                      fill="transparent"
+                    />
+                    {/* Base: Invested Capital */}
+                    {investedH > 0 && (
+                      <rect
+                        x={centerX - barWidth / 2}
+                        y={investedY}
+                        width={barWidth}
+                        height={investedH}
+                        rx={3}
+                        fill="#6366f1"
+                      />
+                    )}
+                    {/* Cap: Returns on Invested Capital */}
+                    {retBarH > 0 && (
+                      <rect
+                        x={centerX - barWidth / 2}
+                        y={retBarY}
+                        width={barWidth}
+                        height={retBarH}
+                        rx={3}
+                        fill={isGain ? '#10b981' : '#f43f5e'}
+                      />
+                    )}
+                    {/* Empty placeholder bar if 0 */}
+                    {investedH === 0 && retBarH === 0 && (
+                      <rect
+                        x={centerX - barWidth / 2}
+                        y={zeroY - 2}
+                        width={barWidth}
+                        height={2}
+                        rx={1}
+                        className="fill-slate-300 dark:fill-slate-700"
+                      />
+                    )}
+                    <text
+                      x={centerX}
+                      y={labelY}
+                      textAnchor="middle"
+                      className={[
+                        'font-mono text-[10px] font-semibold',
+                        item.invested === 0 && item.current === 0
+                          ? 'fill-slate-400 dark:fill-slate-500'
+                          : isGain
+                            ? 'fill-emerald-600 dark:fill-emerald-400'
+                            : 'fill-rose-600 dark:fill-rose-400',
+                      ].join(' ')}
+                    >
+                      {item.invested === 0 && item.current === 0
+                        ? '—'
+                        : formatPct(item.returnsPct)}
+                    </text>
+                    <text
+                      x={centerX}
+                      y={svgHeight - 10}
+                      textAnchor="middle"
+                      className="fill-slate-600 text-[11px] font-medium dark:fill-slate-300"
+                    >
+                      {item.label} • {item.investedSharePct.toFixed(0)}%
+                    </text>
+                  </g>
+                );
+              })}
+            </svg>
+          </div>
+
+          {/* Crisp 2-item footer summary */}
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs">
+            {breakdown.regions.map((item) => {
+              const isHovered = hoveredRegion === item.region;
+              const isDimmed = hoveredRegion !== null && !isHovered;
+              const isGain = item.returns >= 0;
+              return (
+                <button
+                  key={item.region}
+                  type="button"
+                  onMouseEnter={() => setHoveredRegion(item.region)}
+                  onMouseLeave={() => setHoveredRegion(null)}
+                  onFocus={() => setHoveredRegion(item.region)}
+                  onBlur={() => setHoveredRegion(null)}
+                  className={[
+                    'inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 transition-all',
+                    isHovered
+                      ? 'bg-slate-100 text-slate-900 dark:bg-slate-800 dark:text-white'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white',
+                    isDimmed ? 'opacity-55' : 'opacity-100',
+                  ].join(' ')}
+                >
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {item.label}
+                  </span>
+                  <span className="font-mono text-slate-500 dark:text-slate-400">
+                    {hideAmounts ? MASKED_AMOUNT : formatCompactINR(item.invested)}
+                  </span>
+                  <span
+                    className={[
+                      'font-mono font-semibold',
+                      item.invested === 0 && item.current === 0
+                        ? 'text-slate-400 dark:text-slate-500'
+                        : isGain
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400',
+                    ].join(' ')}
+                  >
+                    {item.invested === 0 && item.current === 0
+                      ? '0%'
+                      : hideAmounts
+                        ? formatPct(item.returnsPct)
+                        : formatSignedINR(item.returns)}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function PortfolioCharts({
   holdings,
+  indianHoldings,
+  foreignHoldingsInInr = [],
+  foreignHoldingsCount = 0,
+  fxRate,
   availableTags,
   selectedTags,
   hideAmounts = false,
 }: PortfolioChartsProps) {
+  const resolvedIndianHoldings = indianHoldings ?? holdings;
+
   return (
-    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 xl:grid-cols-3">
       <AssetDistributionCard holdings={holdings} hideAmounts={hideAmounts} />
-      <TagGrowthChartCard
-        holdings={holdings}
-        availableTags={availableTags}
-        selectedTags={selectedTags}
+      <IndianVsForeignCard
+        indianHoldings={resolvedIndianHoldings}
+        foreignHoldingsInInr={foreignHoldingsInInr}
+        foreignHoldingsCount={foreignHoldingsCount}
+        fxRate={fxRate}
         hideAmounts={hideAmounts}
       />
+      <div className="flex flex-col lg:col-span-2 xl:col-span-1">
+        <TagGrowthChartCard
+          holdings={holdings}
+          availableTags={availableTags}
+          selectedTags={selectedTags}
+          hideAmounts={hideAmounts}
+        />
+      </div>
     </div>
   );
 }

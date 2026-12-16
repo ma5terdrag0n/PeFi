@@ -198,7 +198,15 @@ function aggregateFilteredView(
   };
 }
 
-export function PortfolioPage() {
+interface PortfolioPageProps {
+  chatExpanded?: boolean;
+  onChatExpandedChange?: (expanded: boolean) => void;
+}
+
+export function PortfolioPage({
+  chatExpanded: chatExpandedProp,
+  onChatExpandedChange,
+}: PortfolioPageProps = {}) {
   const [snapshot, setSnapshot] = useState<PortfolioSnapshot | null>(null);
   const [selectedTags, setSelectedTags] = useState<string[]>(
     () => loadCachedSelectedTags() ?? []
@@ -208,8 +216,11 @@ export function PortfolioPage() {
   const [enablingDemo, setEnablingDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [hideAmounts, setHideAmounts] = useState<boolean>(getInitialHideAmounts);
-  const [chatExpanded, setChatExpanded] = useState(false);
+  const [internalChatExpanded, setInternalChatExpanded] = useState(false);
   const [queuedChatPrompt, setQueuedChatPrompt] = useState<QueuedChatPrompt | null>(null);
+
+  const chatExpanded = chatExpandedProp ?? internalChatExpanded;
+  const setChatExpanded = onChatExpandedChange ?? setInternalChatExpanded;
 
   useEffect(() => {
     try {
@@ -312,7 +323,7 @@ export function PortfolioPage() {
   const tagStatusMap = useMemo(() => buildTagFetchStatusMap(snapshot), [snapshot]);
 
   return (
-    <div className="flex min-h-full flex-col gap-5 p-6 xl:h-full xl:overflow-hidden">
+    <div className="flex min-h-full flex-col gap-5 p-4 pb-20 sm:p-6 sm:pb-20 md:pb-6">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">
@@ -434,10 +445,7 @@ export function PortfolioPage() {
         </div>
       )}
 
-      <div className="grid flex-1 grid-cols-1 gap-6 xl:min-h-0 xl:grid-cols-[minmax(0,1fr)_420px] 2xl:grid-cols-[minmax(0,1fr)_450px]">
-        {/* Left/Main Dashboard Column */}
-        <div className="pefi-scroll min-w-0 xl:min-h-0 xl:overflow-y-auto xl:pr-1">
-          <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-5">
           {loading ? (
             <div className="flex h-64 items-center justify-center rounded-2xl border border-slate-200 bg-white text-sm text-slate-500 shadow-xs dark:border-slate-800/80 dark:bg-slate-900/60 dark:text-slate-400 dark:shadow-none">
               Loading portfolio...
@@ -704,27 +712,22 @@ export function PortfolioPage() {
               )}
             </>
           )}
-          </div>
-        </div>
-
-        {/* Right Pane: LLM Agent */}
-        <div className="min-w-0 xl:h-full xl:min-h-0">
-          <PortfolioChatPane
-            hasPortfolioData={
-              isConnected && (filteredHoldings.length > 0 || filteredForeignHoldings.length > 0)
-            }
-            holdings={chartHoldings}
-            summary={filteredSummary}
-            selectedTags={activeTagsParam}
-            expanded={chatExpanded}
-            onExpandedChange={setChatExpanded}
-            queuedPrompt={queuedChatPrompt}
-            onQueuedPromptHandled={(id) =>
-              setQueuedChatPrompt((prev) => (prev?.id === id ? null : prev))
-            }
-          />
-        </div>
       </div>
+
+      <PortfolioChatPane
+        hasPortfolioData={
+          isConnected && (filteredHoldings.length > 0 || filteredForeignHoldings.length > 0)
+        }
+        holdings={chartHoldings}
+        summary={filteredSummary}
+        selectedTags={activeTagsParam}
+        expanded={chatExpanded}
+        onExpandedChange={setChatExpanded}
+        queuedPrompt={queuedChatPrompt}
+        onQueuedPromptHandled={(id) =>
+          setQueuedChatPrompt((prev) => (prev?.id === id ? null : prev))
+        }
+      />
     </div>
   );
 }

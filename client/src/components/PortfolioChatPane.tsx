@@ -9,15 +9,14 @@ import {
   EyeOff,
   GitCompare,
   History,
-  Maximize2,
   MessageSquare,
-  Minimize2,
   Plus,
   Send,
   Settings,
   ShieldAlert,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../api/client';
@@ -34,6 +33,12 @@ import {
   type InsightIconKind,
 } from '../utils/chatInsights';
 import { formatTimestamp } from '../utils/format';
+import {
+  isChatActivityStale,
+  loadCachedChatState,
+  resolveInitialChatSession,
+  saveCachedChatState,
+} from '../utils/chatSessionState';
 import { ChatMarkdown } from './ChatMarkdown';
 
 const AI_PRIVACY_STORAGE_KEY = 'pefi-ai-privacy-mode';
@@ -147,8 +152,12 @@ export function PortfolioChatPane({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const handledPromptIdRef = useRef<number | null>(null);
   const hasInteractedRef = useRef(false);
+  const lastActivityAtRef = useRef<number | null>(null);
+  const canAutoResetRef = useRef(false);
 
   const isExpanded = expandedProp ?? internalExpanded;
+  canAutoResetRef.current =
+    !loading && !input.trim() && (activeSessionId !== null || messages.length > 0);
 
   const setExpanded = useCallback(
     (next: boolean) => {
@@ -182,9 +191,33 @@ export function PortfolioChatPane({
       .then(({ sessions: loaded }) => {
         setSessionsError(null);
         setSessions((prev) => mergeAndSortSessions(prev, loaded));
-        if (!hasInteractedRef.current && loaded.length > 0) {
-          setActiveSessionId(loaded[0].id);
-          setMessages(loaded[0].messages);
+        if (!hasInteractedRef.current) {
+          const cachedState = loadCachedChatState();
+          const initialSession = resolveInitialChatSession(loaded, cachedState);
+          if (initialSession) {
+            const activityAt =
+              cachedState?.mode === 'session' && cachedState.sessionId === initialSession.id
+                ? cachedState.updatedAt
+                : Date.parse(initialSession.updatedAt);
+            const resolvedActivityAt = Number.isFinite(activityAt) ? activityAt : Date.now();
+            lastActivityAtRef.current = resolvedActivityAt;
+            setActiveSessionId(initialSession.id);
+            setMessages(initialSession.messages);
+            if (!cachedState) {
+              saveCachedChatState({
+                mode: 'session',
+                sessionId: initialSession.id,
+                updatedAt: resolvedActivityAt,
+              });
+            }
+          } else if (cachedState?.mode !== 'new') {
+            lastActivityAtRef.current = null;
+            saveCachedChatState({
+              mode: 'new',
+              sessionId: null,
+              updatedAt: Date.now(),
+            });
+          }
         }
       })
       .catch((err) => {
@@ -193,14 +226,18 @@ export function PortfolioChatPane({
   }, []);
 
   useEffect(() => {
-    if (!historyOpen) {
+    if (isExpanded && !historyOpen) {
       listEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, loading, isExpanded, historyOpen]);
 
-  // Allow Escape key to shrink the expanded modal back to the side pane
+  // Allow Escape key to close the expanded AI Agent modal
   useEffect(() => {
     if (!isExpanded) return;
+
+    if (!historyOpen) {
+      textareaRef.current?.focus();
+    }
 
     function handleWindowKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape') {
@@ -281,12 +318,29 @@ export function PortfolioChatPane({
         });
         if (response.session) {
           const savedSession = response.session;
+          const now = Date.now();
+          lastActivityAtRef.current = now;
           setActiveSessionId(savedSession.id);
           setMessages(savedSession.messages);
           setSessions((prev) => mergeAndSortSessions([savedSession], prev));
+          saveCachedChatState({
+            mode: 'session',
+            sessionId: savedSession.id,
+            updatedAt: now,
+          });
         } else {
+          const now = Date.now();
+          const resolvedId = response.sessionId ?? activeSessionId;
+          lastActivityAtRef.current = now;
           if (response.sessionId) {
             setActiveSessionId(response.sessionId);
+          }
+          if (resolvedId) {
+            saveCachedChatState({
+              mode: 'session',
+              sessionId: resolvedId,
+              updatedAt: now,
+            });
           }
           setMessages((prev) => [
             ...prev,
@@ -323,6 +377,49 @@ export function PortfolioChatPane({
     onQueuedPromptHandled?.(queuedPrompt.id);
   }, [queuedPrompt, status, sendMessage, setExpanded, onQueuedPromptHandled]);
 
+  const resetToNewChat = useCallback((focusInput: boolean) => {
+    hasInteractedRef.current = true;
+    lastActivityAtRef.current = null;
+    setActiveSessionId(null);
+    setMessages([]);
+    setError(null);
+    setHistoryOpen(false);
+    saveCachedChatState({
+      mode: 'new',
+      sessionId: null,
+      updatedAt: Date.now(),
+    });
+    if (focusInput) {
+      textareaRef.current?.focus();
+    }
+  }, []);
+
+  // Automatically start a fresh chat if the open session has been inactive for 24+ hours
+  useEffect(() => {
+    function resetIfStale() {
+      if (!canAutoResetRef.current) return;
+      const activityAt = lastActivityAtRef.current ?? loadCachedChatState()?.updatedAt ?? null;
+      if (activityAt !== null && isChatActivityStale(activityAt)) {
+        resetToNewChat(false);
+      }
+    }
+
+    if (isExpanded) {
+      resetIfStale();
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        resetIfStale();
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isExpanded, resetToNewChat]);
+
   function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -332,21 +429,23 @@ export function PortfolioChatPane({
 
   function handleResetConversation() {
     if (loading) return;
-    hasInteractedRef.current = true;
-    setActiveSessionId(null);
-    setMessages([]);
-    setError(null);
-    setHistoryOpen(false);
-    textareaRef.current?.focus();
+    resetToNewChat(true);
   }
 
   function handleSelectSession(session: ChatSession) {
     if (loading) return;
+    const now = Date.now();
     hasInteractedRef.current = true;
+    lastActivityAtRef.current = now;
     setActiveSessionId(session.id);
     setMessages(session.messages);
     setError(null);
     setHistoryOpen(false);
+    saveCachedChatState({
+      mode: 'session',
+      sessionId: session.id,
+      updatedAt: now,
+    });
   }
 
   async function handleDeleteSession(sessionId: string) {
@@ -357,12 +456,15 @@ export function PortfolioChatPane({
       const { sessions: nextSessions } = await api.deleteChatSession(sessionId);
       setSessions(nextSessions);
       if (activeSessionId === sessionId) {
-        if (nextSessions.length > 0) {
-          setActiveSessionId(nextSessions[0].id);
-          setMessages(nextSessions[0].messages);
-        } else {
-          setActiveSessionId(null);
-          setMessages([]);
+        lastActivityAtRef.current = null;
+        setActiveSessionId(null);
+        setMessages([]);
+        saveCachedChatState({
+          mode: 'new',
+          sessionId: null,
+          updatedAt: Date.now(),
+        });
+        if (nextSessions.length === 0) {
           setHistoryOpen(false);
         }
       }
@@ -397,13 +499,13 @@ export function PortfolioChatPane({
       aria-label="Portfolio AI Agent"
       className={
         isExpanded
-          ? 'flex h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900'
+          ? 'flex h-[75dvh] max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl sm:h-[85dvh] lg:h-[90dvh] dark:border-slate-700 dark:bg-slate-900'
           : 'flex h-[560px] flex-col rounded-2xl border border-slate-200 bg-white shadow-sm ring-1 ring-slate-900/[0.04] xl:h-full xl:min-h-0 dark:border-slate-700/80 dark:bg-slate-900/80 dark:shadow-none dark:ring-white/[0.04]'
       }
       onClick={isExpanded ? (e) => e.stopPropagation() : undefined}
     >
       {/* Header */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4 py-3.5 dark:border-slate-800/80">
+      <div className="flex shrink-0 flex-col gap-2.5 border-b border-slate-200 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 dark:border-slate-800/80">
         <div className="flex min-w-0 items-center gap-2.5">
           <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100">
             <Bot className="h-4 w-4" />
@@ -435,7 +537,7 @@ export function PortfolioChatPane({
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
           <button
             type="button"
             onClick={() => setHistoryOpen((prev) => !prev)}
@@ -472,10 +574,9 @@ export function PortfolioChatPane({
               disabled={loading}
               title="Start a new chat (previous chat stays saved)"
               aria-label="Start a new chat"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1.5 text-[11px] font-medium text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white"
+              className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:text-white"
             >
               <Plus className="h-3.5 w-3.5" />
-              {isExpanded && <span>New chat</span>}
             </button>
           )}
 
@@ -514,28 +615,15 @@ export function PortfolioChatPane({
             <Settings className="h-3.5 w-3.5" />
           </Link>
 
-          {isExpanded ? (
-            <button
-              type="button"
-              onClick={() => setExpanded(false)}
-              title="Shrink back to side panel (Esc)"
-              aria-label="Shrink AI Agent"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-slate-800 dark:border-slate-600 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-            >
-              <Minimize2 className="h-3.5 w-3.5" />
-              <span>Shrink</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setExpanded(true)}
-              title="Expand AI Agent to larger view"
-              aria-label="Expand AI Agent"
-              className="rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-100 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300 dark:hover:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setExpanded(false)}
+            title="Close AI Agent (Esc)"
+            aria-label="Close AI Agent"
+            className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-1.5 text-slate-500 transition-colors hover:border-slate-300 hover:text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
 
@@ -569,10 +657,11 @@ export function PortfolioChatPane({
                 <button
                   type="button"
                   onClick={handleResetConversation}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 transition-colors hover:border-slate-300 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600"
+                  title="Start a new chat"
+                  aria-label="Start a new chat"
+                  className="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5 text-slate-700 transition-colors hover:border-slate-300 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-600"
                 >
-                  <Plus className="h-3 w-3" />
-                  <span>New chat</span>
+                  <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
 
@@ -655,23 +744,6 @@ export function PortfolioChatPane({
             </div>
           ) : messages.length === 0 ? (
             <div className="space-y-4">
-              {sessions.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => handleSelectSession(sessions[0])}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-left text-xs transition-colors hover:border-slate-400 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-slate-600"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <History className="h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" />
-                    <span className="truncate text-slate-700 dark:text-slate-200">
-                      Resume previous chat:{' '}
-                      <strong className="font-semibold">{sessions[0].title}</strong>
-                    </span>
-                  </div>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-                </button>
-              )}
-
               {/* Psychological Value Proposition & Mental Model Framing */}
               <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-950/60">
                 <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -871,20 +943,20 @@ export function PortfolioChatPane({
     </aside>
   );
 
-  if (isExpanded && typeof document !== 'undefined') {
-    return createPortal(
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Portfolio AI Agent expanded view"
-        onClick={() => setExpanded(false)}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 backdrop-blur-xs sm:p-6"
-      >
-        {paneContent}
-      </div>,
-      document.body
-    );
+  if (!isExpanded || typeof document === 'undefined') {
+    return null;
   }
 
-  return paneContent;
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Portfolio AI Agent expanded view"
+      onClick={() => setExpanded(false)}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 backdrop-blur-xs sm:p-6"
+    >
+      {paneContent}
+    </div>,
+    document.body
+  );
 }

@@ -3,7 +3,7 @@
 # PeFi
 
 **Your self-hosted Personal Finance Portfolio Aggregator & AI Research Assistant.**  
-Unify stocks and mutual funds across multiple Zerodha and Upstox accounts, visualize allocation and growth, and chat with an AI analyst — all running locally on your machine with encrypted credentials.
+Unify Indian & US stocks and mutual funds across multiple Zerodha, Upstox, and INDmoney accounts, visualize allocation and growth, and chat with an AI analyst — all running locally on your machine with encrypted credentials.
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](./LICENSE)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -20,10 +20,11 @@ If you invest across multiple brokers or manage family accounts (yours, parents'
 
 **PeFi solves this in one local dashboard:**
 
-- **One Unified Portfolio** — Automatically combines equity and mutual fund holdings across **Zerodha Kite** and **Upstox** by ISIN, showing your true total invested amount, current value, and P&L.
+- **One Unified Portfolio (India + US)** — Automatically combines domestic equity and mutual fund holdings with **US / Global stocks** across **Zerodha Kite**, **Upstox**, and **INDmoney (INDstocks API)** by ISIN/symbol, showing your true total invested amount, current value, and P&L with automatic USD→INR conversion.
 - **Multi-Account Tagging** — Connect multiple accounts per broker, label them with custom tags (e.g. `Personal`, `Dad`, `Joint`), and slice your dashboard, charts, and AI analysis by any combination of tags.
-- **Built-in AI Portfolio Agent** — Ask Google Gemini questions about concentration risk, laggards, or allocation, and get structured Markdown tables and interactive charts right in the side pane.
-- **Privacy-First by Design** — Runs 100% locally. Broker tokens, TOTP secrets, and LLM API keys are encrypted on disk with **AES-256-GCM** and never sent to the browser. Toggle **Privacy Mode** to mask rupee values in the UI and send only percentages/ratios to the AI.
+- **Built-in AI Portfolio Agent** — Ask Google Gemini questions about concentration risk, laggards, domestic vs. foreign allocation, and more — get structured Markdown tables, interactive charts, and encrypted saved chat history right in the side pane.
+- **Privacy-First by Design** — Runs 100% locally. Broker tokens, TOTP secrets, PINs/MPINs, LLM API keys, and saved chat sessions are encrypted on disk with **AES-256-GCM** and never sent to the browser. Toggle **Privacy Mode** to mask monetary values in the UI and send only percentages/ratios to the AI.
+- **Mobile-Friendly & Guided Setup** — Responsive layout with a slide-over mobile drawer, card-based holdings views on small screens, and an interactive **Getting Started** guide (`/getting-started`) covering every broker and Gemini setup.
 - **Instant Demo Mode** — Try the full dashboard, charts, tag filters, and AI assistant immediately with sample data — no broker keys required.
 
 ---
@@ -64,6 +65,7 @@ This starts both:
 Open **[http://localhost:5173](http://localhost:5173)** in your browser:
 
 - **Want to test immediately?** Click **Load Demo Portfolio** on the home screen to load a sample Zerodha + Upstox portfolio (16 holdings across stocks and mutual funds).
+- **New to broker APIs?** Open **Getting Started** (`/getting-started`) in the sidebar for step-by-step interactive walkthroughs for Zerodha, Upstox, INDmoney, and Google Gemini (with copyable redirect URLs, credential checklists, and API cost/expiry details).
 - **Ready to connect your own accounts?** Click **Add Broker in Settings** (or go to **Settings** in the sidebar).
 
 ---
@@ -71,29 +73,34 @@ Open **[http://localhost:5173](http://localhost:5173)** in your browser:
 ## ✨ What You Get
 
 ### Portfolio Dashboard
-- **Summary Cards**: Live totals for **Total Portfolio Value**, **Total Invested**, and **Total Returns** (INR + `%`), dynamically recalculated as you toggle account tags.
+- **Summary Cards**: Live combined totals for **Total Portfolio Value**, **Total Invested**, and **Total Returns** (INR + `%`) — including INR-converted foreign holdings with the active `USD/INR` rate — dynamically recalculated as you toggle account tags.
 - **Multi-Select Tag Filters**: Filter your view by individual or combined account tags (`Select All`, `Personal`, `Dad`, `Demo`, etc.), with status indicators and last-fetched timestamps.
-- **Interactive Charts**:
+- **Interactive Charts (3-Chart Grid)**:
   - **Asset Distribution** — Pie/donut breakdown of Stocks vs. Mutual Funds with hover details.
+  - **Indian vs Foreign** — Stacked bar breakdown comparing invested amounts and returns across domestic and INR-converted foreign holdings.
   - **Growth per Tag** — Compare net return `%` or `Invested vs Current` value across your tagged accounts.
-- **Searchable, Sortable Investments Table**: Search by stock/fund name, ticker, broker, or tag; filter by `ALL`, `STOCK`, or `MUTUAL_FUND`; sort by Invested, Current, or Returns; and inspect per-broker/tag breakdowns.
+- **Tabbed Indian & Foreign Investments View**: When foreign holdings are present, browse **Indian** and **Foreign** investments in a single browser-style tabbed card (`HoldingsTabbedSection`, remembered in `localStorage`) with a shared **Value / Invested / Returns** summary bar per region.
+  - **Indian Holdings**: Search by name, ticker, broker, or tag; filter by `ALL`, `STOCK`, or `MUTUAL_FUND`; sort by Invested, Current, or Returns; and inspect per-broker/tag breakdowns.
+  - **Foreign (US / Global) Holdings**: Track US stocks from **INDmoney** and **Upstox** with live **USD / INR** currency switching, automatic FX rate caching (6-hour TTL across open FX APIs with stale-cache fallback), and FX source/timestamp badges.
 - **Resilient Cached Fallback**: If a broker session expires or fails during sync, PeFi preserves your last fetched holdings and clearly flags which tag needs re-authentication.
 
 ### AI Portfolio Agent
-- **Context-Aware Analysis**: Aware of whichever account tags you currently have selected.
+- **Context-Aware Analysis**: Aware of whichever account tags you currently have selected — including both domestic (INR) and foreign (USD / INR-converted) holdings.
+- **Persistent Encrypted Chat History**: Conversations are saved locally in the encrypted store (up to 50 sessions, 200 messages each). Browse past threads in the **History** drawer, start a new chat, delete individual sessions or clear all. Reloading restores your active thread, and chats inactive for 24+ hours automatically start fresh.
 - **One-Click Insights & Follow-ups**: Jump straight into concentration checks, top laggards, or comparisons from the dashboard insight bar or chat starters.
 - **Rich Visual Answers**: Renders GitHub-Flavored Markdown tables and interactive inline charts (`pie`, `donut`, `bar`, `horizontal_bar`, `line`) directly inside the chat.
 - **Expandable Workspace & Model Switcher**: Pop the chat pane out into a wider view, switch Gemini models on the fly, or toggle **AI Privacy Mode** at any time.
 
-### Comfort & Control
-- **Hide Amounts (`Eye` toggle)**: Mask rupee amounts across the dashboard for screen-sharing or public spaces.
+### Comfort, Mobile & Control
+- **Mobile-Friendly UI**: Slide-over navigation drawer, bottom-left floating AI Agent button, and responsive card/table holdings lists (`HoldingsResponsiveList`) tailored to small screens.
+- **Hide Amounts (`Eye` toggle)**: Mask monetary amounts across the dashboard for screen-sharing or public spaces.
 - **Light & Dark Mode**: Switch themes anytime from the sidebar.
 
 ---
 
 ## 🔌 Connecting Brokers & AI
 
-Go to **Settings** (`/settings`) in the left sidebar to configure your accounts and AI token.
+Go to **Settings** (`/settings`) in the left sidebar to configure your accounts and AI token — or open **Getting Started** (`/getting-started`) for an interactive walkthrough with copyable URLs and field checklists.
 
 <details>
 <summary><strong>1. Connect Zerodha Kite Connect (Equities + Coin Mutual Funds)</strong></summary>
@@ -118,9 +125,9 @@ PeFi supports two ways to authenticate Zerodha accounts:
 </details>
 
 <details>
-<summary><strong>2. Connect Upstox API v2 (Equities + Mutual Funds)</strong></summary>
+<summary><strong>2. Connect Upstox API v2 (Equities + Mutual Funds + US Stocks)</strong></summary>
 
-PeFi supports two ways to authenticate Upstox accounts:
+PeFi supports two ways to authenticate Upstox accounts (and automatically pulls **US stock holdings** in USD if US trading is enabled on your account):
 
 #### Option A: Standard OAuth Login
 1. In your Upstox Developer App, set the **Redirect URI** to:
@@ -139,7 +146,24 @@ PeFi supports two ways to authenticate Upstox accounts:
 </details>
 
 <details>
-<summary><strong>3. Configure Google Gemini AI</strong></summary>
+<summary><strong>3. Connect INDmoney / INDstocks API (Indian + US Stocks)</strong></summary>
+
+No developer app creation or Redirect URL is required — the same token covers both **Indian** and **US (Global)** stocks (free API, daily expiry at 07:00 AM IST).
+
+#### Option A: Automated TOTP + MPIN Login (Recommended)
+1. Log in to INDstocks and open [indstocks.com/app/api-trading/access-tokens](https://indstocks.com/app/api-trading/access-tokens).
+2. Click **Setup TOTP**, scan the QR code, and save your Base32 **TOTP Secret** (or `otpauth://` URI) before confirming.
+3. Verify the 6-digit code and copy your **Client ID** (sent as `x-api-key`).
+4. In PeFi **Settings**, click **Add Broker API** → **INDmoney**, enter your **Account Tag**, **Client ID (`x-api-key`)**, **Account MPIN**, and **TOTP Secret**, then click **Add & Connect (TOTP)**. PeFi automatically refreshes expired sessions locally.
+
+#### Option B: Manual Access Token
+1. Generate an access token from [indstocks.com/app/api-trading/access-tokens](https://indstocks.com/app/api-trading/access-tokens).
+2. In PeFi **Settings**, click **Add Broker API** → **INDmoney**, enter a unique **Account Tag**, and paste the token into **Direct Access Token**. Note that manual tokens expire daily at 07:00 AM IST.
+
+</details>
+
+<details>
+<summary><strong>4. Configure Google Gemini AI</strong></summary>
 
 1. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/).
 2. Open **Settings** → **LLM Agent** in PeFi.
@@ -159,11 +183,12 @@ PeFi is built so your financial data and API secrets stay under your control:
 flowchart LR
     Browser["React UI\n(localhost:5173)"] -->|"/api/* (masked secrets only)"| Server["Node + Express API\n(localhost:4000)"]
     Server <-->|"AES-256-GCM"| Store["Local Encrypted Store\n(server/data/store.enc.json)"]
-    Server -->|"Holdings Sync"| Brokers["Zerodha Kite / Upstox APIs"]
+    Server -->|"Holdings Sync"| Brokers["Zerodha / Upstox / INDmoney APIs"]
+    Server -->|"USD → INR FX\n(6h cached)"| FX["Open FX APIs\n(er-api / frankfurter / currency-api)"]
     Server -->|"Portfolio Context\n(or % only in Privacy Mode)"| LLM["Google Gemini API"]
 ```
 
-- **AES-256-GCM Encrypted Vault**: All broker credentials, access tokens, TOTP secrets, PINs, and Gemini API keys are encrypted at rest in `server/data/store.enc.json`.
+- **AES-256-GCM Encrypted Vault**: All broker credentials, access tokens, TOTP secrets, PINs/MPINs, Gemini API keys, cached FX rates, cached holdings, and **saved AI chat sessions** are encrypted at rest in `server/data/store.enc.json`.
 - **Auto-Managed or Custom Key**: By default, PeFi generates a 256-bit key at `server/data/.master.key` (both `server/data/` and `*.master.key` / `*.enc.json` are gitignored). You can also supply your own passphrase via `PEFI_ENCRYPTION_KEY`.
 - **Zero Secret Leakage to Browser**: Settings endpoints return only masked metadata (e.g., `hasApiKey`, `apiKeyMasked`) to the React app.
 - **Two-Layer Privacy Controls**:
@@ -231,18 +256,19 @@ PeFi/
 ├── client/                      # React 19 + Vite + TypeScript + Tailwind CSS v4 frontend
 │   ├── src/
 │   │   ├── api/client.ts        # Typed backend API client
-│   │   ├── components/          # Sidebar, HoldingsTable, PortfolioCharts, PortfolioChatPane, BrokerAccountModal
+│   │   ├── components/          # Sidebar, HoldingsTabbedSection, HoldingsTable, ForeignHoldingsSection, HoldingsResponsiveList, HoldingsSummaryBar, PortfolioCharts, PortfolioChatPane, ChatMarkdown, ChatChartBlock, BrokerAccountModal
 │   │   ├── context/             # ThemeContext (Light / Dark mode)
-│   │   ├── pages/               # PortfolioPage (/), SettingsPage (/settings)
-│   │   └── utils/               # INR/pct formatters, chart math, chat markdown & chart parsers
+│   │   ├── pages/               # GettingStartedPage (/getting-started), PortfolioPage (/), SettingsPage (/settings)
+│   │   └── utils/               # INR/USD formatters, chart/holdings helpers, chat markdown/chart/session state, GA4 analytics
 │   └── tests/                   # Frontend utility unit tests
+├── docs/                        # Setup guides (e.g., GA4_ANALYTICS_SETUP.md)
 └── server/                      # Node + Express + TypeScript backend
     ├── src/
-    │   ├── brokers/             # Zerodha, Upstox (+ TOTP), and Demo adapters
+    │   ├── brokers/             # Zerodha, Upstox (+ US stocks & TOTP), INDmoney (+ US stocks & TOTP), and Demo adapters
     │   ├── llm/                 # Extensible LlmProvider interface, registry, and Gemini provider
-    │   ├── routes/              # /api/portfolio, /api/settings, /api/chat, /api/health
-    │   ├── services/            # Multi-account aggregation, tag filtering & cached sync fallback
-    │   └── storage/             # AES-256-GCM encrypted local JSON store
+    │   ├── routes/              # /api/portfolio, /api/settings, /api/chat (+ /sessions), /api/health
+    │   ├── services/            # Multi-account aggregation, tag filtering, cached sync fallback & USD→INR FX service
+    │   └── storage/             # AES-256-GCM encrypted local JSON store (credentials, cache, fxCache, chatSessions)
     └── tests/                   # Backend unit & API integration tests
 ```
 

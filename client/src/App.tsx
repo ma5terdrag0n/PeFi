@@ -3,6 +3,7 @@ import { Bot, Menu, TrendingUp } from 'lucide-react';
 import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api } from './api/client';
 import { Sidebar } from './components/Sidebar';
+import { GettingStartedPage } from './pages/GettingStartedPage';
 import { PortfolioPage } from './pages/PortfolioPage';
 import { SettingsPage } from './pages/SettingsPage';
 import {
@@ -107,6 +108,7 @@ export function App() {
 
       <main className="pefi-scroll min-w-0 flex-1 overflow-y-auto">
         <Routes>
+          <Route path="/getting-started" element={<GettingStartedPage />} />
           <Route
             path="/"
             element={

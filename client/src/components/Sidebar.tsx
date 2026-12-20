@@ -1,5 +1,15 @@
 import { useEffect } from 'react';
-import { Bot, Briefcase, Maximize2, Moon, Settings, Sun, TrendingUp, X } from 'lucide-react';
+import {
+  BookOpen,
+  Bot,
+  Briefcase,
+  Maximize2,
+  Moon,
+  Settings,
+  Sun,
+  TrendingUp,
+  X,
+} from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useTheme } from '../context/ThemeContext';
 
@@ -79,6 +89,11 @@ export function Sidebar({
         </div>
 
         <nav className="flex flex-1 flex-col gap-1.5" aria-label="Primary navigation">
+          <NavLink to="/getting-started" onClick={onCloseMobile} className={linkClass}>
+            <BookOpen className="h-4 w-4" />
+            <span>Getting Started</span>
+          </NavLink>
+
           <NavLink to="/" end onClick={onCloseMobile} className={linkClass}>
             <Briefcase className="h-4 w-4" />
             <span>Portfolio</span>
